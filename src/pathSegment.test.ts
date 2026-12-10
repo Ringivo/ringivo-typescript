@@ -114,6 +114,68 @@ const CALLS: Array<[string, Call, string]> = [
   ["customers.getAppPage", (r, id) => r.customers.getAppPage(id), "a customer id is required"],
   ["customers.clearAppPage", (r, id) => r.customers.clearAppPage(id), "a customer id is required"],
   [
+    "customers.setRoleAppPage (customer)",
+    (r, id) => r.customers.setRoleAppPage(id, "Office Manager", { url: "https://a.example", label: "A" }),
+    "a customer id is required",
+  ],
+  [
+    "customers.setRoleAppPage (role)",
+    (r, id) => r.customers.setRoleAppPage(ID, id, { url: "https://a.example", label: "A" }),
+    "a role is required",
+  ],
+  [
+    "customers.getRoleAppPage (customer)",
+    (r, id) => r.customers.getRoleAppPage(id, "Office Manager"),
+    "a customer id is required",
+  ],
+  ["customers.getRoleAppPage (role)", (r, id) => r.customers.getRoleAppPage(ID, id), "a role is required"],
+  [
+    "customers.clearRoleAppPage (customer)",
+    (r, id) => r.customers.clearRoleAppPage(id, "Office Manager"),
+    "a customer id is required",
+  ],
+  ["customers.clearRoleAppPage (role)", (r, id) => r.customers.clearRoleAppPage(ID, id), "a role is required"],
+  ["phoneNumbers.update", (r, id) => r.phoneNumbers.update(id, { notes: null }), "a phone number id is required"],
+  ["verifiedCallerIds.get", (r, id) => r.verifiedCallerIds.get(id), "a verified caller id is required"],
+  [
+    "verifiedCallerIds.update",
+    (r, id) => r.verifiedCallerIds.update(id, { label: null }),
+    "a verified caller id is required",
+  ],
+  ["verifiedCallerIds.delete", (r, id) => r.verifiedCallerIds.delete(id), "a verified caller id is required"],
+  [
+    "verifiedCallerIds.subscribers",
+    // `async`: a list refuses its id synchronously, before it builds the
+    // PagePromise, and this turns that throw into the rejection asserted.
+    async (r, id) => r.verifiedCallerIds.subscribers(id),
+    "a verified caller id is required",
+  ],
+  [
+    "verifiedCallerIds.sendCode",
+    (r, id) => r.verifiedCallerIds.sendCode(id, { codeMethod: "call" }),
+    "a verified caller id is required",
+  ],
+  [
+    "verifiedCallerIds.verify",
+    (r, id) => r.verifiedCallerIds.verify(id, { code: "123456" }),
+    "a verified caller id is required",
+  ],
+  [
+    "verifiedCallerIds.create (customer)",
+    (r, id) => r.verifiedCallerIds.create({ customer: id, e164: "+15105550119", rightToUseConfirmed: true }),
+    "a customer id is required",
+  ],
+  ["byotTrunks.get", (r, id) => r.byotTrunks.get(id), "a BYOT trunk id is required"],
+  ["byotTrunks.update", (r, id) => r.byotTrunks.update(id, { name: "x" }), "a BYOT trunk id is required"],
+  ["byotTrunks.delete", (r, id) => r.byotTrunks.delete(id), "a BYOT trunk id is required"],
+  ["outboundRoutes.get", (r, id) => r.outboundRoutes.get(id), "an outbound route id is required"],
+  [
+    "outboundRoutes.update",
+    (r, id) => r.outboundRoutes.update(id, { note: null }),
+    "an outbound route id is required",
+  ],
+  ["outboundRoutes.delete", (r, id) => r.outboundRoutes.delete(id), "an outbound route id is required"],
+  [
     "inboundMessages.get",
     (r, id) => r.inboundMessages.get(id),
     "an inbound message id is required",

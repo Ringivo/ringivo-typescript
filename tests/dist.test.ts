@@ -65,6 +65,9 @@ interface Surface {
     phoneNumbers: object;
     messages: object;
     inboundMessages: object;
+    verifiedCallerIds: object;
+    byotTrunks: object;
+    outboundRoutes: object;
     request: unknown;
   };
   VERSION: string;
@@ -310,14 +313,17 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
         .sort(),
     ).toEqual([
       "clearAppPage",
+      "clearRoleAppPage",
       "create",
       "delete",
       "enablePbx",
       "get",
       "getAppPage",
+      "getRoleAppPage",
       "list",
       "removePbx",
       "setAppPage",
+      "setRoleAppPage",
       "update",
       "waitForPbx",
     ]);
@@ -330,7 +336,46 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.phoneNumbers))
         .filter((name) => name !== "constructor")
         .sort(),
-    ).toEqual(["assign", "get", "list", "route", "unassign", "unroute"]);
+    ).toEqual(["assign", "get", "list", "route", "unassign", "unroute", "update"]);
+  });
+
+  it("exposes the caller ID, BYOT trunk and outbound route surfaces", async () => {
+    const { Ringivo } = await load(kind);
+
+    const client = new Ringivo({
+      baseUrl: "https://api.yourprovider.example",
+      clientId: "id",
+      clientSecret: "secret",
+      tenant: TENANT_ID,
+      scopes: ["caller-ids:read", "byot-trunks:read", "outbound-routes:read"],
+    });
+
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(client.verifiedCallerIds))
+        .filter((name) => name !== "constructor")
+        .sort(),
+    ).toEqual(["create", "delete", "get", "list", "sendCode", "subscribers", "update", "verify"]);
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(client.byotTrunks))
+        .filter((name) => name !== "constructor")
+        .sort(),
+    ).toEqual(["create", "delete", "get", "list", "update"]);
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(client.outboundRoutes))
+        .filter((name) => name !== "constructor")
+        .sort(),
+    ).toEqual([
+      "check",
+      "create",
+      "delete",
+      "deleteEmergencyRoute",
+      "get",
+      "getEmergencyRoute",
+      "list",
+      "replace",
+      "setEmergencyRoute",
+      "update",
+    ]);
   });
 
   it("exposes the whole messaging surface", async () => {

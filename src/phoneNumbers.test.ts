@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Calls, mockServer } from "../tests/msw.js";
-import { ConflictError, Ringivo } from "./index.js";
+import { ConflictError, Ringivo, UnprocessableEntityError } from "./index.js";
 
 const BASE_URL = "https://api.yourprovider.example";
 const NUMBER_ID = "0198c4a1-c6b2-721c-a2ca-738fd1f21d40";
@@ -144,6 +144,50 @@ describe("phoneNumbers verbs", () => {
     const error = await client().phoneNumbers.unassign(NUMBER_ID).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ConflictError);
     expect((error as ConflictError).errors[0]?.title).toBe("Still routed");
+  });
+
+  it("sets the note with a JSON:API PATCH, clears it with null, and reads it back", async () => {
+    const calls = new Calls();
+    server.use(
+      http.patch(NUMBER_URL, async ({ request }) => {
+        await calls.record(request);
+        const sent = JSON.parse(await request.clone().text()) as { data: { attributes: { notes: string | null } } };
+        const resource = numberResource(CUSTOMER_ID) as { attributes: Record<string, unknown> };
+        return HttpResponse.json({
+          data: { ...resource, attributes: { ...resource.attributes, notes: sent.data.attributes.notes } },
+        });
+      }),
+    );
+
+    const noted = await client().phoneNumbers.update(NUMBER_ID, { notes: "Main line and 911" });
+    const cleared = await client().phoneNumbers.update(NUMBER_ID, { notes: null });
+
+    expect(JSON.parse(calls.at(0).body)).toEqual({
+      data: { type: "phone-numbers", id: NUMBER_ID, attributes: { notes: "Main line and 911" } },
+    });
+    expect(calls.at(0).request.headers.get("content-type")).toBe("application/vnd.api+json");
+    expect(JSON.parse(calls.at(1).body).data.attributes).toEqual({ notes: null });
+    expect(noted.notes).toBe("Main line and 911");
+    expect(cleared.notes).toBeNull();
+    expect(noted.customerId).toBe(CUSTOMER_ID);
+  });
+
+  it("maps a refused note to an UnprocessableEntityError", async () => {
+    server.use(
+      http.patch(NUMBER_URL, () =>
+        HttpResponse.json(
+          { errors: [{ status: "422", source: { pointer: "/data/attributes/notes" } }] },
+          { status: 422 },
+        ),
+      ),
+    );
+
+    const error = await client()
+      .phoneNumbers.update(NUMBER_ID, { notes: "x".repeat(256) })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(UnprocessableEntityError);
+    expect((error as UnprocessableEntityError).errors[0]?.source).toEqual({ pointer: "/data/attributes/notes" });
   });
 
   it("refuses an empty id before any request", async () => {

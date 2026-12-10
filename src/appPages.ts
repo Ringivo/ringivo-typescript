@@ -10,14 +10,16 @@
  *
  * The calls are on the two namespaces whose ids they take:
  * `customers.setAppPage()`, `getAppPage()` and `clearAppPage()` for a
- * customer, and the same three on `pbx.subscribers` for one subscriber. This
- * module holds what the six share: the options a set takes and the body it
- * sends.
+ * customer, `customers.setRoleAppPage()`, `getRoleAppPage()` and
+ * `clearRoleAppPage()` for one role of a customer, and the same three on
+ * `pbx.subscribers` for one subscriber. This module holds what the nine
+ * share: the options a set takes and the body it sends.
  *
  * -- ONE PAGE: AN ADDRESS, A LABEL AND AN ICON ------------------------------
  * A page is one entry in the menu of the iOS app, the Android app and the web
- * phone. It is set for a customer, or for one of its subscribers; a
- * subscriber with no page of its own gets the customer's.
+ * phone. It is set for a customer, for one role of a customer (every
+ * `Office Manager`, say), or for one of its subscribers. A subscriber's own
+ * page outranks its role's page, which outranks the customer's.
  *
  * -- YOUR PAGE SIGNS ITS USERS IN ITSELF -------------------------------------
  * The apps load the address exactly as you set it and give your page nothing
@@ -72,6 +74,22 @@ export interface SetAppPageOptions {
    */
   icon?: string;
 }
+
+/**
+ * A phone-system role, spelled as `pbx.subscribers` shows it in `scope`. Typed
+ * open, like `RegionPreference`; a role the API does not know is a 404
+ * (`No such role`) whose `detail` lists the roles.
+ */
+export type AppPageRole =
+  | "Simple User"
+  | "Basic User"
+  | "Advanced User"
+  | "Call Center Agent"
+  | "Call Center Supervisor"
+  | "Site Manager"
+  | "Office Manager"
+  | "Reseller"
+  | (string & {});
 
 type SetRequest = components["schemas"]["AppPageSetRequest"];
 

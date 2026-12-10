@@ -1625,19 +1625,25 @@ export interface AppPageValue {
 }
 
 /**
- * The app page of one customer or one subscriber — what
- * `customers.getAppPage()`, `pbx.subscribers.getAppPage()` and the two
- * `setAppPage()` calls return. `id` is the customer's id, or the
- * subscriber's.
+ * The app page of one customer, one role of a customer, or one subscriber —
+ * what `customers.getAppPage()`, `customers.getRoleAppPage()`,
+ * `pbx.subscribers.getAppPage()` and the three `set…AppPage()` calls
+ * return. `id` is the customer's id, or the subscriber's; for a role page it
+ * is `<the customer's id>:<the role>`.
  *
  * -- page AND effective ARE NOT THE SAME THING ------------------------------
- * `page` is the page set for THIS customer or subscriber itself, and `null`
- * when it has none of its own. `effective` is the page the apps show: to this
- * subscriber, or, on a customer, to a subscriber with no page of its own. It
- * is `null` when the menu has no entry. `source` says where `effective` comes
- * from: `subscriber`, `customer` or `default` (a page your provider set for
- * many customers), and `null` when there is none. It is a `string` rather
- * than the spec's enum, for the reason `Customer.regionPreference` is.
+ * `page` is the page set for THIS customer, role or subscriber itself, and
+ * `null` when it has none of its own. `effective` is the page the apps show:
+ * to this subscriber; for a role, to a user of that role with no page of its
+ * own; for a customer, to a user with no page of its own and no page for its
+ * role. It is `null` when the menu has no entry. `source` says where
+ * `effective` comes from: `subscriber`, `role`, `customer` or `default` (a
+ * page your provider set for many customers), and `null` when there is none.
+ * It is a `string` rather than the spec's enum, for the reason
+ * `Customer.regionPreference` is.
+ *
+ * `roles` is read only on `customers.getAppPage()`: the roles of the customer
+ * that have a page of their own, sorted. It is `null` on every other answer.
  *
  * -- complete IS NOT PROOF THAT A SET FINISHED ------------------------------
  * `complete` is `true` when the iOS app, the Android app and the web phone
@@ -1651,6 +1657,7 @@ export interface AppPage {
   readonly complete: boolean | null;
   readonly effective: AppPageValue | null;
   readonly source: string | null;
+  readonly roles: readonly string[] | null;
   readonly raw: RawJson;
 }
 
@@ -1676,6 +1683,7 @@ export function appPageFromResource(resource: RawJson): AppPage {
     complete: boolean(attributes, "complete"),
     effective: appPageValueFromJson(nested(attributes, "effective")),
     source: text(attributes, "source"),
+    roles: textList(attributes, "roles"),
     raw: resource,
   });
 }
@@ -2288,6 +2296,12 @@ export interface PhoneNumber {
   readonly messagingEnabled: boolean;
   /** Whether this platform carries the number's calls. `false` for a hosted-messaging number. */
   readonly voiceEnabled: boolean;
+  /**
+   * Your own note on the number (`phoneNumbers.update()`), or `null` for
+   * none. Always `null` to a credential issued for one customer: the note is
+   * yours, not your customer's.
+   */
+  readonly notes: string | null;
   readonly activatedAt: Date | null;
   readonly createdAt: Date | null;
   readonly raw: RawJson;
@@ -2312,6 +2326,7 @@ export function phoneNumberFromResource(resource: RawJson): PhoneNumber {
     customerId: isRecord(linkage) ? text(linkage, "id") : null,
     messagingEnabled: boolean(nested(attributes, "messaging") ?? {}, "enabled") === true,
     voiceEnabled: boolean(nested(attributes, "voice") ?? {}, "enabled") === true,
+    notes: text(attributes, "notes"),
     activatedAt: instant(attributes.activatedAt),
     createdAt: instant(attributes.createdAt),
     raw: resource,
@@ -2768,4 +2783,399 @@ export function pbxNumberFromResource(resource: RawJson): PbxNumber {
 
 export function pbxNumberPageFromDocument(document: RawJson): PageParts<PbxNumber> {
   return pageOf(document, pbxNumberFromResource);
+}
+
+// ---------------------------------------------------------------------------
+// Verified caller IDs, BYOT trunks and outbound routes (0.30.0).
+// ---------------------------------------------------------------------------
+
+/**
+ * A number one of your customers proved it may show as its caller ID — or
+ * is still proving: `state` is `unverified` until a correct code was
+ * entered, then `verified`, which has no expiry.
+ *
+ * The members about the OPEN CODE (`codeMethod`, `extension`, `codeSentAt`,
+ * `codeExpiresAt`, `attemptsLeft`) are `null` when no code is open. The
+ * phone-system members say whether the number is in the caller ID list of
+ * the customer's phone system: `phoneSystemListState` is `pending`,
+ * `provisioning`, `active` or `failed`, and `null` when no list entry is owed.
+ * `inUse` and `subscriberCount` are `null` when the users of the phone system
+ * could not be read.
+ */
+export interface VerifiedCallerId {
+  /** Made from the customer and the number: the same id after a remove and an add. */
+  readonly id: string;
+  /** The number in E.164, with its `+`. */
+  readonly e164: string | null;
+  readonly label: string | null;
+  /** `unverified` or `verified`. */
+  readonly state: string | null;
+  /** `call` or `text`: how the open code was sent. */
+  readonly codeMethod: string | null;
+  /** The keys the call of the open code pressed after it was answered. */
+  readonly extension: string | null;
+  readonly codeSentAt: Date | null;
+  /** When the open code stops: 10 minutes after `codeSentAt`. */
+  readonly codeExpiresAt: Date | null;
+  /** The earliest time a new code can be sent to this number; `null` when one can be sent now. */
+  readonly nextCodeAt: Date | null;
+  /** The tries the open code has left, 0 to 5. */
+  readonly attemptsLeft: number | null;
+  readonly verifiedAt: Date | null;
+  /** `call` or `text`: how the correct code was sent. */
+  readonly verifiedMethod: string | null;
+  readonly phoneSystemListState: string | null;
+  /** Why `phoneSystemListState` is `failed`, in words. */
+  readonly phoneSystemListReason: string | null;
+  /** `true` while users of the phone system show this number: `delete()` refuses it then. */
+  readonly inUse: boolean | null;
+  readonly subscriberCount: number | null;
+  /** The customer that may show the number. */
+  readonly customerId: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  /**
+   * `true` when the API said this answer of `sendCode()` replays an earlier
+   * request with the same `Idempotency-Key` (no second code was sent),
+   * `false` for a fresh `sendCode()` answer, and `null` on every other read.
+   */
+  readonly idempotentReplay: boolean | null;
+  readonly raw: RawJson;
+}
+
+export function verifiedCallerIdFromResource(
+  resource: RawJson,
+  options: { idempotentReplay?: boolean } = {},
+): VerifiedCallerId {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    e164: text(attributes, "e164"),
+    label: text(attributes, "label"),
+    state: text(attributes, "state"),
+    codeMethod: text(attributes, "codeMethod"),
+    extension: text(attributes, "extension"),
+    codeSentAt: instant(attributes.codeSentAt),
+    codeExpiresAt: instant(attributes.codeExpiresAt),
+    nextCodeAt: instant(attributes.nextCodeAt),
+    attemptsLeft: integer(attributes, "attemptsLeft"),
+    verifiedAt: instant(attributes.verifiedAt),
+    verifiedMethod: text(attributes, "verifiedMethod"),
+    phoneSystemListState: text(attributes, "phoneSystemListState"),
+    phoneSystemListReason: text(attributes, "phoneSystemListReason"),
+    inUse: boolean(attributes, "inUse"),
+    subscriberCount: integer(attributes, "subscriberCount"),
+    customerId: relationshipId(resource, "customer"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    idempotentReplay: options.idempotentReplay ?? null,
+    raw: resource,
+  });
+}
+
+export function verifiedCallerIdPageFromDocument(document: RawJson): PageParts<VerifiedCallerId> {
+  return pageOf(document, (resource) => verifiedCallerIdFromResource(resource));
+}
+
+/**
+ * One user of a customer's phone system that shows a verified caller ID's
+ * number — `verifiedCallerIds.subscribers()`. `id` is the same id
+ * `pbx.subscribers.get()` takes.
+ */
+export interface CallerIdSubscriber {
+  readonly id: string;
+  /** The extension. */
+  readonly user: string | null;
+  readonly domain: string | null;
+  readonly displayName: string | null;
+  /** The number this user shows on outbound calls. */
+  readonly callerIdNumber: string | null;
+  /** `user`, `domain` for the domain template, and so on. */
+  readonly kind: string | null;
+  readonly raw: RawJson;
+}
+
+export function callerIdSubscriberFromResource(resource: RawJson): CallerIdSubscriber {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    user: text(attributes, "user"),
+    domain: text(attributes, "domain"),
+    displayName: text(attributes, "displayName"),
+    callerIdNumber: text(attributes, "callerIdNumber"),
+    kind: text(attributes, "kind"),
+    raw: resource,
+  });
+}
+
+export function callerIdSubscriberPageFromDocument(document: RawJson): PageParts<CallerIdSubscriber> {
+  return pageOf(document, callerIdSubscriberFromResource);
+}
+
+/** One of a BYOT trunk's own addresses: give both to your carrier. */
+export interface ByotTrunkAddress {
+  /** `us-east` or `us-west`. */
+  readonly region: string | null;
+  /** An IPv4 address. */
+  readonly address: string | null;
+  readonly raw: RawJson;
+}
+
+/** One host of your carrier on an outbound BYOT trunk, tried in list order. */
+export interface ByotTrunkPeer {
+  /** A DNS name or an IPv4 address. */
+  readonly host: string | null;
+  readonly port: number | null;
+  /** `udp` or `tcp`. */
+  readonly transport: string | null;
+  readonly raw: RawJson;
+}
+
+/** Your monthly rate for a trunk. `amount` is a decimal string (`"200.00"`). */
+export interface MonthlyCharge {
+  readonly amount: string | null;
+  readonly currency: string | null;
+  readonly raw: RawJson;
+}
+
+/**
+ * A BYOT ("bring your own trunk") trunk: a SIP trunk between this platform
+ * and YOUR carrier. An `outbound` trunk takes your customers' calls to your
+ * carrier's `peers`; an `inbound` trunk takes calls from your carrier's
+ * `sources`. Each has two addresses of its own, one in each region.
+ *
+ * The password is never read back: `hasPassword` says whether one is set.
+ * `peers`, `username`, `relayHeaders` and `staticHeaders` belong to an
+ * outbound trunk, `sources` to an inbound one; the other direction reads
+ * them empty (`[]`, `{}`) or `null`.
+ */
+export interface ByotTrunk {
+  readonly id: string;
+  readonly name: string | null;
+  /** `outbound` or `inbound`. It never changes. */
+  readonly direction: string | null;
+  /** The trunk's name on the wire: `r-` and 10 characters. */
+  readonly label: string | null;
+  readonly addresses: readonly ByotTrunkAddress[] | null;
+  readonly peers: readonly ByotTrunkPeer[] | null;
+  /** The IPv4 addresses and ranges an inbound trunk takes calls from, as `a.b.c.d/nn`. */
+  readonly sources: readonly string[] | null;
+  /** `+e164`, `e164` or `nanp10`. */
+  readonly calledNumberFormat: string | null;
+  /** `+e164`, `e164` or `nanp10`. */
+  readonly callingNumberFormat: string | null;
+  readonly username: string | null;
+  readonly hasPassword: boolean | null;
+  /** The `X-` header names (or patterns) that pass from your customers' calls to the trunk. */
+  readonly relayHeaders: readonly string[] | null;
+  /** The headers added to every call to the trunk, name to value. */
+  readonly staticHeaders: Readonly<Record<string, string>> | null;
+  /** An inactive trunk is skipped in every route, and keeps its addresses and its charge. */
+  readonly active: boolean | null;
+  readonly monthlyCharge: MonthlyCharge | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function byotTrunkFromResource(resource: RawJson): ByotTrunk {
+  const attributes = nested(resource, "attributes") ?? {};
+  const charge = nested(attributes, "monthlyCharge");
+  const headers = nested(attributes, "staticHeaders");
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    name: text(attributes, "name"),
+    direction: text(attributes, "direction"),
+    label: text(attributes, "label"),
+    addresses: recordList(attributes, "addresses", (item) =>
+      Object.freeze({ region: text(item, "region"), address: text(item, "address"), raw: item }),
+    ),
+    peers: recordList(attributes, "peers", (item) =>
+      Object.freeze({
+        host: text(item, "host"),
+        port: integer(item, "port"),
+        transport: text(item, "transport"),
+        raw: item,
+      }),
+    ),
+    sources: textList(attributes, "sources"),
+    calledNumberFormat: text(attributes, "calledNumberFormat"),
+    callingNumberFormat: text(attributes, "callingNumberFormat"),
+    username: text(attributes, "username"),
+    hasPassword: boolean(attributes, "hasPassword"),
+    relayHeaders: textList(attributes, "relayHeaders"),
+    staticHeaders:
+      headers === null
+        ? null
+        : Object.freeze(
+            Object.fromEntries(
+              Object.entries(headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+            ),
+          ),
+    active: boolean(attributes, "active"),
+    monthlyCharge:
+      charge === null
+        ? null
+        : Object.freeze({ amount: text(charge, "amount"), currency: text(charge, "currency"), raw: charge }),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+export function byotTrunkPageFromDocument(document: RawJson): PageParts<ByotTrunk> {
+  return pageOf(document, byotTrunkFromResource);
+}
+
+/**
+ * One outbound route: the calls to numbers that start with `prefix` try
+ * `entries` in order. The route with an EMPTY `prefix` is the default
+ * route, for every number no longer prefix matches.
+ *
+ * Each entry is the id of one of your outbound BYOT trunks, or the API's
+ * name for your provider's own termination.
+ */
+export interface OutboundRoute {
+  readonly id: string;
+  /** Digits, country code first, no `+`. Empty for the default route. */
+  readonly prefix: string | null;
+  readonly entries: readonly string[] | null;
+  readonly note: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function outboundRouteFromResource(resource: RawJson): OutboundRoute {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    prefix: text(attributes, "prefix"),
+    entries: textList(attributes, "entries"),
+    note: text(attributes, "note"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+export function outboundRoutePageFromDocument(document: RawJson): PageParts<OutboundRoute> {
+  return pageOf(document, outboundRouteFromResource);
+}
+
+/** What `outboundRoutes.replace()` changed. Read the routes again with `list()`. */
+export interface OutboundRouteReplaceResult {
+  readonly created: number | null;
+  readonly changed: number | null;
+  readonly deleted: number | null;
+  readonly unchanged: number | null;
+  readonly raw: RawJson;
+}
+
+export function outboundRouteReplaceResultFromDocument(document: RawJson): OutboundRouteReplaceResult {
+  const meta = nested(document, "meta") ?? {};
+
+  return Object.freeze({
+    created: integer(meta, "created"),
+    changed: integer(meta, "changed"),
+    deleted: integer(meta, "deleted"),
+    unchanged: integer(meta, "unchanged"),
+    raw: document,
+  });
+}
+
+/** One entry of the route a number takes, as `outboundRoutes.check()` reads it. */
+export interface OutboundRouteCheckEntry {
+  /**
+   * `trunk` for one of your outbound BYOT trunks; any other value is the
+   * API's name for your provider's own termination.
+   */
+  readonly kind: string | null;
+  /** The trunk's id, for a `trunk` entry; `null` otherwise. */
+  readonly trunkId: string | null;
+  readonly name: string | null;
+  /** Whether a call tries this entry now. */
+  readonly active: boolean | null;
+  readonly raw: RawJson;
+}
+
+/**
+ * The route a call to `number` takes now: the longest prefix of the number
+ * whose route has an entry the platform can use, then the default route.
+ * `prefix` is `null` when no route matches: the call then goes to your
+ * provider's own termination.
+ */
+export interface OutboundRouteCheck {
+  /** The number's digits. */
+  readonly id: string;
+  readonly number: string | null;
+  readonly prefix: string | null;
+  readonly entries: readonly OutboundRouteCheckEntry[] | null;
+  readonly raw: RawJson;
+}
+
+export function outboundRouteCheckFromResource(resource: RawJson): OutboundRouteCheck {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    number: text(attributes, "number"),
+    prefix: text(attributes, "prefix"),
+    entries: recordList(attributes, "entries", (item) =>
+      Object.freeze({
+        kind: text(item, "kind"),
+        trunkId: text(item, "trunk"),
+        name: text(item, "name"),
+        active: boolean(item, "active"),
+        raw: item,
+      }),
+    ),
+    raw: resource,
+  });
+}
+
+/**
+ * Where your 911 and 933 calls go: up to 4 entries, tried in order. Each is
+ * the id of one of your active outbound BYOT trunks, or the API's name for
+ * your provider's own emergency carrier. `callerFormat` is how a trunk entry
+ * sends the caller: `e164` (`+16295550100`) or `digits` (`16295550100`).
+ */
+export interface EmergencyRoute {
+  readonly id: string;
+  readonly entries: readonly string[] | null;
+  readonly callerFormat: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function emergencyRouteFromResource(resource: RawJson): EmergencyRoute {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    entries: textList(attributes, "entries"),
+    callerFormat: text(attributes, "callerFormat"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+/**
+ * A list of objects off one attribute, each built by `read`, or null.
+ *
+ * Null for an absent member and for an explicit `null`, like `textList()`;
+ * an item that is not an object is dropped rather than passed on.
+ */
+function recordList<T>(source: RawJson, key: string, read: (item: RawJson) => T): readonly T[] | null {
+  const value = source[key];
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  return Object.freeze(value.filter(isRecord).map(read));
 }

@@ -1,5 +1,62 @@
 # Release notes
 
+## Unreleased — Added
+
+- **Verified caller IDs: `client.verifiedCallerIds`.** A number one of your
+  customers does not hold here, proved by a code, so it may show as the
+  customer's caller ID. `create({ customer, e164, label?,
+  rightToUseConfirmed: true })` adds it `unverified` and is sent once (the API
+  takes no key; a second create is a `ConflictError` `caller_id_exists` whose
+  `errors[0].meta.verifiedCallerId` is the first one's id).
+  `sendCode(id, { codeMethod, extension?, idempotencyKey? })` sends a 6-digit
+  code by a call or a text, with an `Idempotency-Key` (yours, or a fresh UUID,
+  the same on every retry, so a retry sends no second code);
+  `VerifiedCallerId.idempotentReplay` is `true` on a replayed answer.
+  `verify(id, { code })` enters the code; it is resent on a 502 and a 503, as
+  the API asks. `list()`, `get()`, `update(id, { label })`, `delete()` (a
+  `ConflictError` `caller_id_in_use` while phone-system users show the
+  number) and `subscribers(id)` (those users) complete it. Needs
+  `caller-ids:read` / `caller-ids:write`.
+- **BYOT trunks: `client.byotTrunks`.** SIP trunks between this platform and
+  your own carrier, `outbound` or `inbound`, each with two addresses of its
+  own. `list({ direction? })`, `get()`, `create()` (charged monthly; sends an
+  `Idempotency-Key`, the same on every retry, and `active`, which defaults to
+  `true`), `update()` (a sparse PATCH; `password: null` and `username: null`
+  clear) and `delete()`. Needs `byot-trunks:read` / `byot-trunks:write`.
+- **Outbound routes: `client.outboundRoutes`.** Which outbound trunk a call
+  tries, by the prefix of the number. `list({ prefix?, trunk? })` (`prefix: ""`
+  finds the default route), `get()`, `create()` (sends an `Idempotency-Key`),
+  `update()`, `delete()`, `replace(routes)` (every prefix route in one PUT;
+  answers the counts) and `check(number)` (the route a number takes now;
+  changes nothing, so it is resent like a read). The emergency route of your
+  911 and 933 calls: `getEmergencyRoute()` (`null` when you have none),
+  `setEmergencyRoute({ entries, callerFormat })` and `deleteEmergencyRoute()`.
+  Needs `outbound-routes:read` / `outbound-routes:write`. A route entry is a
+  trunk id or the API's name for your provider's own termination; this
+  package names no value of its own for it.
+- **The app page of one role of a customer.**
+  `customers.setRoleAppPage(customerId, role, { url, label, icon? })`,
+  `getRoleAppPage()` and `clearRoleAppPage()`: a page for every user of one
+  role (`Office Manager`, …), which outranks the customer's page. The role is
+  percent-encoded into the path. `AppPage.roles` lists the roles that have a
+  page, on `customers.getAppPage()`; `AppPage.source` can now read `role`.
+  New type `AppPageRole`.
+- **`phoneNumbers.update(id, { notes })`** sets or clears your own note on a
+  number (`numbers:assign`), and `PhoneNumber.notes` reads it.
+- New types `VerifiedCallerId`, `CallerIdSubscriber`, `ByotTrunk`,
+  `ByotTrunkAddress`, `ByotTrunkPeer`, `MonthlyCharge`, `OutboundRoute`,
+  `OutboundRouteCheck`, `OutboundRouteCheckEntry`,
+  `OutboundRouteReplaceResult` and `EmergencyRoute`, each with `raw`, and the
+  option types of each new method.
+- The vendored API description is the current one (upstream revision
+  4cb205a). Besides the operations above, it adds the region preferences
+  `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
+  them now), `serviceStreet2` on a port order, and `staticHeaders` on a SIP
+  trunk; the last two are readable on `raw` and are not yet named by this
+  package. It also adds error codes and changes some descriptions. Every
+  operation a client credential can make still has a method
+  (`tests/coverage.test.ts`).
+
 ## 0.29.0 (2026-11-20) — Added
 
 - **The app page: a web page of yours in the menu of your customers' phone

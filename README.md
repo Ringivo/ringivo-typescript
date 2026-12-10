@@ -9,7 +9,9 @@ them, cancel one, fetch its pages, manage your customers' fax accounts, say who
 may read them, register the webhooks that tell you what happened — and verify
 them when they arrive. For text
 messaging, it records the texts your own system sent, reads the texts sent to
-your numbers, and parses the `message.*` webhooks.
+your numbers, and parses the `message.*` webhooks. It verifies the numbers
+your customers show as their caller ID, and connects your own carrier with
+BYOT trunks and outbound routes.
 
 ```sh
 npm install ringivo
@@ -75,6 +77,9 @@ apps needs `pbx-app-pages:write` to set or clear it (an account-wide scope) and
 and reads one, and only a credential issued for your whole account holds it.
 Recording a text you already sent needs `messages:record`, and reading the
 texts sent to your numbers needs `numbers:read` or `numbers:messaging`.
+Verified caller IDs need `caller-ids:read` and `caller-ids:write`; BYOT
+trunks need `byot-trunks:read` and `byot-trunks:write`; outbound routes and
+the emergency route need `outbound-routes:read` and `outbound-routes:write`.
 A client that provisions accounts and then reads them asks for `fax:read` and
 `fax-accounts:write`:
 
@@ -855,9 +860,33 @@ same page.
 
 `page` is the page set for that customer or subscriber itself, `null` when it
 has none. `effective` is what the apps show, and `source` says where it comes
-from (`subscriber`, `customer` or `default`). Setting and clearing need
+from (`subscriber`, `role`, `customer` or `default`). Setting and clearing need
 `pbx-app-pages:write`, on a credential for your whole account; reading needs
 `pbx-app-pages:read`.
+
+**A page for one role.** Set a page for the users of one role of a customer,
+such as every `Office Manager`. It outranks the customer's page for those
+users; a subscriber's own page still outranks it. With a role page and no
+customer page, only the users of that role get the entry. The role is
+spelled as `pbx.subscribers` shows it in `scope`, and the client puts it in
+the path for you (`Office Manager` goes out as `Office%20Manager`). A role
+the API does not know is a `NotFoundError` (`No such role`) whose `detail`
+lists the roles. The body, the answer, the errors and the resend are those of
+the customer's page. A role page shows only in an app that sends the user's
+role when it reads its settings.
+
+```ts
+await client.customers.setRoleAppPage(customer.id, "Office Manager", {
+  url: "https://app.example.com/managers",
+  label: "Clinic overview",
+  icon: "dashboard",
+});
+
+const page = await client.customers.getAppPage(customer.id);
+page.roles; // ["Office Manager"]: the roles with a page of their own
+
+await client.customers.clearRoleAppPage(customer.id, "Office Manager");
+```
 
 ## Phone numbers
 
@@ -877,6 +906,159 @@ Nothing moves in one call. A routed number moves to another customer in four
 steps — `unroute()`, `unassign()`, `assign()`, `route()` — and the gap in the
 middle is real. A refused step is a `ConflictError` whose `errors[0].title`
 names the state (`Already assigned`, `Not routable`, `Still routed`, …).
+
+`update()` sets your own note on a number, up to 255 characters, and `null`
+or `""` removes it. The note is the one thing it changes. A credential issued
+for one customer cannot change a note, and never reads one (`notes` is
+`null`). It needs `numbers:assign`.
+
+```ts
+const number = await client.phoneNumbers.update(numberId, { notes: "Main line and 911" });
+number.notes; // "Main line and 911"
+```
+
+## Verified caller IDs
+
+A verified caller ID is a number that one of your customers does not hold
+here, but may show as its caller on outbound calls, because a code sent to
+that number proved it. There are three steps: add the number, send a code,
+enter the code.
+
+```ts
+const callerId = await client.verifiedCallerIds.create({
+  customer: customer.id,
+  e164: "+15105550119",
+  label: "Oakland office",
+  rightToUseConfirmed: true,
+});
+
+await client.verifiedCallerIds.sendCode(callerId.id, { codeMethod: "call" });
+// The person at the number hears a 6-digit code.
+
+const verified = await client.verifiedCallerIds.verify(callerId.id, { code: "407193" });
+verified.state; // "verified"
+verified.phoneSystemListState; // "pending", then "active"
+```
+
+**Add.** `create()` adds the number `unverified` and sends nothing. The number
+is a North American number, `+1` and 10 digits. `rightToUseConfirmed: true`
+is required: it records that the customer has the right to use the number.
+These are refused with an `UnprocessableEntityError` whose `code` says why:
+not `+1` and 10 digits, or a `+1 900` number (`validation_failed`); one of
+the customer's own numbers (`number_already_yours`); a number held for
+another account (`number_not_available`); a customer at its limit of caller
+IDs (`caller_id_limit_reached`, 25 by default). The same number twice for one
+customer is a `ConflictError` `caller_id_exists`, and its
+`errors[0].meta.verifiedCallerId` is the id of the first one. A create takes
+no `Idempotency-Key`, so the client sends it once.
+
+**Send a code.** `sendCode()` sends a 6-digit code by an automated call
+(`call`) or a text message (`text`). For a number that a phone menu answers,
+`extension` gives the keys to press (`ww2` waits one second, then presses 2).
+Send it again with the other method when the first did not reach the number.
+A code costs money, so the API requires an `Idempotency-Key`: the client
+sends yours, or a fresh UUID, and the same key on each retry, so a retry
+never sends a second code. `idempotentReplay` is `true` on an answer the API
+replayed. The limits are 1 code to a number each 60 seconds, 5 to a number
+each day, 20 for a customer each day and 100 for your account. A request past
+a limit is a `RateLimitError` (`code` `rate_limited`, `errors[0].meta.limit`
+names the limit): the client waits a `Retry-After` of up to 60 seconds and
+sends it again, and throws a longer one at once with `retryAfter`. A
+`verified` caller ID gets no new code (`ConflictError`
+`caller_id_already_verified`). A number the code cannot reach this way is an
+`UnprocessableEntityError` `code_not_deliverable`: use the other method.
+
+**Enter the code.** `verify()` takes the code as a string, so a leading zero
+is kept. A wrong code is an `UnprocessableEntityError`
+`verification_code_wrong`, and `errors[0].meta.attemptsLeft` says how many
+tries are left. After 5 wrong codes, or 10 minutes, the code is closed: a
+`ConflictError` `verification_code_closed` says to send a new code. The API
+asks for the same request again after a 502 (no try was used) and a 503 (the
+number is verified, and the phone system was not told yet), so the client
+sends `verify()` again on those, as it does after no answer. A repeat on a
+`verified` caller ID answers it again. A resend after no answer can use a
+second try of a code that was wrong.
+
+**Remove.** `delete()` refuses a number that users of the phone system still
+show: a `ConflictError` `caller_id_in_use`, with
+`errors[0].meta.subscriberCount`. `subscribers()` lists those users; change
+their caller ID in the phone system first. An empty list means the delete
+can go. `update()` changes the label only.
+
+## Your own carrier: BYOT trunks and outbound routes
+
+A BYOT ("bring your own trunk") trunk is a SIP trunk between this platform
+and your own carrier. An `outbound` trunk takes your customers' calls to your
+carrier's `peers`. An `inbound` trunk takes calls from your carrier's
+`sources`. Each trunk has two addresses of its own, one in each region: give
+both to your carrier. A trunk has a monthly charge from the moment it is
+made.
+
+```ts
+const trunk = await client.byotTrunks.create({
+  name: "Example carrier",
+  direction: "outbound",
+  peers: [{ host: "sip.carrier.example", transport: "tcp" }],
+  calledNumberFormat: "+e164",
+  callingNumberFormat: "+e164",
+});
+console.log(trunk.addresses); // [{ region: "us-east", address: … }, { region: "us-west", … }]
+```
+
+A create carries an `Idempotency-Key`, which the API requires: yours, or a
+fresh UUID, and the same key on each retry, so a retry never makes (and
+charges) a second trunk. `direction` never changes. `peers`, `username`,
+`password` and the two header lists are for an outbound trunk, and `sources`
+is for an inbound one. An `update()` sends only the members you name; a list
+you send replaces the stored one; `password: null` removes the password, and
+`username: null` removes both. The password is never read back: `hasPassword`
+says whether one is set. A trunk that a route or the emergency route names
+cannot be deleted (`ConflictError` `byot_trunk_in_route`, with
+`errors[0].meta.routes`, or `byot_trunk_in_emergency_route`).
+
+An **outbound route** sends the calls to numbers that start with a prefix to
+1 to 4 entries, tried in order. An entry is the id of one of your outbound
+trunks, or the API's name for your provider's own termination (your
+provider's API reference spells it). A call takes the route with the longest
+prefix of the number, then the default route (the empty prefix). With no
+route, a call goes to your provider's own termination.
+
+```ts
+await client.outboundRoutes.create({ prefix: "1629", entries: [trunk.id] });
+
+const check = await client.outboundRoutes.check("+16292589668");
+check.prefix; // "1629"
+check.entries; // [{ kind: "trunk", trunkId: trunk.id, name: "Example carrier", active: true }]
+
+// Keep every prefix route in step with your own system, in one request:
+const result = await client.outboundRoutes.replace([
+  { prefix: "1629", entries: [trunk.id] },
+  { prefix: "1415", entries: [trunk.id], note: "Bay Area" },
+]);
+console.log(result.created, result.changed, result.deleted, result.unchanged);
+```
+
+`check()` changes nothing: it tells you the route a number takes now, and
+whether each entry is tried now (`active`). `replace()` replaces every route
+that has a prefix with the list you send; a route you leave out is deleted,
+so `replace([])` deletes them all. The default route is not touched. One
+refused item (an `UnprocessableEntityError` whose `source.pointer` names it,
+such as `/data/3/attributes/prefix`) changes nothing. `911`, `933` and the N11
+codes never take a route.
+
+The **emergency route** says where your 911 and 933 calls go: up to 4
+entries, tried in order, each an ACTIVE outbound trunk of yours or your
+provider's own emergency carrier, by the API's name for it.
+`getEmergencyRoute()` answers `null` when you have none; your 911 and 933
+calls then go to your provider's emergency carrier. `setEmergencyRoute()`
+sets the whole route, and `deleteEmergencyRoute()` removes it.
+
+```ts
+await client.outboundRoutes.setEmergencyRoute({ entries: [trunk.id], callerFormat: "e164" });
+```
+
+Trunks and routes take a credential for your whole account: one issued for a
+customer gets a 403.
 
 ## Call records, subscribers, devices and click-to-dial
 
@@ -1544,10 +1726,14 @@ endpoint.
 **The client retries for you**, up to 2 more times by default. It retries only
 what is safe to send twice, and only an answer that may be different next time:
 
-- **What:** reads, deletes, the PATCH updates, the writes that carry an
-  `Idempotency-Key` (`faxes.send()` and `pbx.subscribers.call()`; the same key
-  goes out on every attempt), and a POST the API declares safe to repeat (the
-  app page set, `setAppPage()`, a whole replacement). A create with no key is
+- **What:** reads, deletes, the PATCH updates, the PUTs (`outboundRoutes.replace()`
+  and `setEmergencyRoute()`, each a whole state), the writes that carry an
+  `Idempotency-Key` (`faxes.send()`, `pbx.subscribers.call()`,
+  `verifiedCallerIds.sendCode()`, `byotTrunks.create()` and
+  `outboundRoutes.create()`; the same key goes out on every attempt), and a
+  POST the API declares safe to repeat (the app page sets, `setAppPage()` and
+  `setRoleAppPage()`, each a whole replacement; `verifiedCallerIds.verify()`;
+  `outboundRoutes.check()`, which changes nothing). A create with no key is
   sent **once**: if its answer is lost, a second POST could make a second row.
 - **When:** no answer (a refused or reset connection, a timeout), 408, 429,
   any 5xx, and the 409 `idempotency_key_in_use`.
@@ -1693,9 +1879,12 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.customers.setAppPage(customerId, { url, label, icon? })` | `pbx-app-pages:write` | Set or replace the customer's app page: the menu entry its users' phone apps show. The `AppPage` as written. Resent on a transient failure. |
 | `client.customers.getAppPage(customerId)` | `pbx-app-pages:read` | The customer's `AppPage`: its own `page` (`null` when none), and the `effective` page with its `source`. |
 | `client.customers.clearAppPage(customerId)` | `pbx-app-pages:write` | Removes the customer's app page. 204 also when there was none. |
+| `client.customers.setRoleAppPage(customerId, role, { url, label, icon? })` | `pbx-app-pages:write` | Set or replace the app page of one role of the customer (`Office Manager`, …). The `AppPage` as written. Resent on a transient failure. |
+| `client.customers.getRoleAppPage(customerId, role)` / `clearRoleAppPage(customerId, role)` | `pbx-app-pages:read` / `:write` | Read the role's `AppPage`; remove it (204 also when there was none). |
 | `client.regions.list()` | — | Every `Region` (a country) with the `regionPreference` options you may choose there. |
 | `client.phoneNumbers.list({ e164?, status?, sort?, after?, before?, pageSize? })` | `numbers:read` | A `PagePromise` of `PhoneNumber`s, each with its `customerId`. |
 | `client.phoneNumbers.get(phoneNumberId)` | `numbers:read` | One `PhoneNumber`. |
+| `client.phoneNumbers.update(phoneNumberId, { notes })` | `numbers:assign` | Set your note on a number, or clear it with `null`. |
 | `client.phoneNumbers.assign(phoneNumberId, customerId)` / `unassign(phoneNumberId)` | `numbers:assign` | Give a number to a customer, or take it back. |
 | `client.phoneNumbers.route(phoneNumberId, target?)` / `unroute(phoneNumberId)` | `numbers:route` | Point a number at its customer's phone system (the default), a fax account or a SIP trunk, or stop it. |
 | `client.pbxNumbers.list({ phoneNumber?, state?, ids?, sort?, after?, before?, pageSize? })` / `get(id)` | `numbers:read` | Numbers inside your customers' phone systems. |
@@ -1732,6 +1921,19 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.hostedMessagingOrders.create({ e164, endUser: { name, email }, customer? })` | `port-orders:hosted-messaging` | Place one. Sent once. |
 | `client.portOrders.list({ status?, … })` / `get(id)` | `port-orders:read` | Port orders. Their writes need a person's token. |
 | `client.tenants.get(tenantId)` / `update(tenantId, { brandColorPrimary?, brandColorAccent?, supportEmail?, supportPhone? })` | `tenants:read` / `tenants:write` | Your own account; a sparse PATCH. |
+| `client.verifiedCallerIds.list({ customer?, e164?, state?, sort?, after?, before?, pageSize? })` / `get(id)` | `caller-ids:read` | Numbers your customers may show as caller ID, verified or not. |
+| `client.verifiedCallerIds.create({ customer, e164, label?, rightToUseConfirmed: true })` | `caller-ids:write` | Add a number, `unverified`. Sent once. |
+| `client.verifiedCallerIds.sendCode(id, { codeMethod, extension?, idempotencyKey? })` | `caller-ids:write` | Send a 6-digit code by a call or a text. Sends an `Idempotency-Key` (yours, or a fresh UUID); `idempotentReplay` marks a replay. |
+| `client.verifiedCallerIds.verify(id, { code })` | `caller-ids:write` | Enter the code: the caller ID, `verified`. Resent on a 502 or a 503, as the API asks. |
+| `client.verifiedCallerIds.update(id, { label })` / `delete(id)` | `caller-ids:write` | Change the label; remove the caller ID (409 `caller_id_in_use` while users show it). |
+| `client.verifiedCallerIds.subscribers(id, { after?, before?, pageSize? })` | `caller-ids:read` | The phone-system users that show the number, as `CallerIdSubscriber`s. |
+| `client.byotTrunks.list({ direction?, after?, before?, pageSize? })` / `get(id)` | `byot-trunks:read` | Your SIP trunks to your own carrier. |
+| `client.byotTrunks.create({ name, direction, peers? \| sources?, …, idempotencyKey? })` / `update(id, { … })` / `delete(id)` | `byot-trunks:write` | Make a trunk (charged monthly; sends an `Idempotency-Key`), a sparse PATCH, delete. |
+| `client.outboundRoutes.list({ prefix?, trunk?, after?, before?, pageSize? })` / `get(id)` | `outbound-routes:read` | Your routes, by prefix; `prefix: ""` finds the default route. |
+| `client.outboundRoutes.create({ prefix, entries, note?, idempotencyKey? })` / `update(id, { entries?, note? })` / `delete(id)` | `outbound-routes:write` | Add a route (sends an `Idempotency-Key`), a sparse PATCH, delete. |
+| `client.outboundRoutes.replace(routes)` | `outbound-routes:write` | Replace every prefix route in one PUT. The counts, as an `OutboundRouteReplaceResult`. |
+| `client.outboundRoutes.check(number)` | `outbound-routes:read` | The route a call to the number takes now, as an `OutboundRouteCheck`. Changes nothing. |
+| `client.outboundRoutes.getEmergencyRoute()` / `setEmergencyRoute({ entries, callerFormat })` / `deleteEmergencyRoute()` | `outbound-routes:read` / `:write` | Where your 911 and 933 calls go; `null` when you have no emergency route. |
 | `client.request(request, { timeoutMs? })` | — | The escape hatch for an endpoint the API adds before this package names it. Every operation the API description documents for a client credential has a method above, as of the description vendored in this release (`tests/coverage.test.ts` checks it); operations that take only a person's token are left out. |
 | `verifyWebhook(payload, header, secret, { toleranceSeconds?, now? })` | — | Throws unless the body is genuine and fresh. |
 | `parseMessageEvent(payload)` | — | A decoded `message.*` body as its own `MessageEvent` variant, told apart by `type`. Never throws. |
@@ -1740,7 +1942,10 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `senderLabel(text)` | — | Any text as a label that keeps the label rule. |
 | `isRetryable(error)` | — | Whether the API's contract allows the same call again. |
 
-`AppPage`, `AppPageValue`,
+`AppPage`, `AppPageValue`, `ByotTrunk`, `ByotTrunkAddress`, `ByotTrunkPeer`,
+`CallerIdSubscriber`, `EmergencyRoute`, `MonthlyCharge`, `OutboundRoute`,
+`OutboundRouteCheck`, `OutboundRouteCheckEntry`, `OutboundRouteReplaceResult`,
+`VerifiedCallerId`,
 `CallRecord`, `CallRecordPage`, `Customer`, `CustomerPage`, `Fax`,
 `FaxAccount`, `FaxAccountNumber`, `FaxAccountPage`, `FaxAccountUser`,
 `FaxAccountUserPage`, `FaxDocument`, `FaxPage`, `InboundMessage`,
