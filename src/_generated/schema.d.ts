@@ -96,6 +96,10 @@ export interface paths {
          *     so; a `tenant` sent with an empty value (`""` or `null`) counts as omitted, per RFC 6749
          *     section 3.2, and gets that same answer.
          *
+         *     Your tenant ID is at the top of the API credentials page in the portal, with a copy button
+         *     (**Settings › API credentials** for a reseller; **Your workspace › API credentials** for
+         *     a customer, which also shows the customer ID).
+         *
          *     **This endpoint used to infer the tenant when your client held exactly one active grant, and
          *     that is deliberately gone.** It worked until the day your reseller granted your client a
          *     *second* tenant — at which point an integration that had been running for months began
@@ -723,6 +727,13 @@ export interface paths {
          *
          *     A trunk cannot be moved to another customer, and its addresses and destinations are not
          *     edited here: naming `sipTrunkIps` or `sipTrunkTargets` is a 422 that says where they live.
+         *
+         *     `staticHeaders` replaces the trunk's static headers; `{}` clears them. Only a reseller
+         *     credential may change them: a credential scoped to one customer gets 403 ("Only the reseller
+         *     can change static headers."), also for a PATCH of `staticHeaders` alone that sends the stored
+         *     map again. A name the trunk's carrier does not take is a 422 that names the ones it takes. A
+         *     Webex trunk (`mode: webex`) takes a PATCH of `staticHeaders` alone, the same map again too; any
+         *     other member sent to a Webex trunk is a 403, because it is managed on its Webex trunk page.
          */
         patch: operations["updateSipTrunk"];
         trace?: never;
@@ -1571,6 +1582,452 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/byot-trunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your BYOT trunks
+         * @description Newest first. Filter by `direction` to list outbound or inbound trunks only. A reseller user
+         *     or a reseller credential only: a credential issued for one customer gets 403.
+         */
+        get: operations["listByotTrunks"];
+        put?: never;
+        /**
+         * Make a BYOT trunk
+         * @description Makes the trunk and gives it two addresses of its own, one in each region. The monthly
+         *     charge starts now. `direction` cannot change later.
+         *
+         *     An outbound trunk needs `peers`; an inbound trunk needs `sources`. A member of the other
+         *     direction is refused: `peers`, `username`, `password` and the header lists are for
+         *     outbound trunks, and `sources` is for inbound trunks.
+         *
+         *     Refused with 422 (`validation_failed`, the member in `source.pointer`): a peer or source in
+         *     a private range or one of ours, a peer name under one of our domains, a source wider than
+         *     `/24` or with host bits set, a header list outside its grammar, a password with no
+         *     username, or a member of the other direction. Refused with 422 `byot_trunk_limit_reached`
+         *     on your 21st trunk of either direction (`meta.limit`). Refused with 409
+         *     `byot_addresses_exhausted` when no address of the trunk's direction is free: nothing was
+         *     made and nothing is charged; contact support.
+         *     A peer given as a DNS name must resolve: each of its A records is checked as an address
+         *     is, when you save. Refused with 503 `byot_trunk_passwords_unavailable` when a password
+         *     cannot be stored on our side: nothing was made; save without a password, or contact
+         *     support.
+         */
+        post: operations["createByotTrunk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/byot-trunks/{byotTrunk}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The trunk's `id`. */
+                byotTrunk: components["parameters"]["ByotTrunkId"];
+            };
+            cookie?: never;
+        };
+        /** Read one BYOT trunk */
+        get: operations["getByotTrunk"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a BYOT trunk
+         * @description The trunk stops sending calls at once, its monthly charge ends, and its two addresses go
+         *     back to the pool at once. Refused with 409 while a route names it (`byot_trunk_in_route`,
+         *     `meta.routes` the count: change those routes first), and while your emergency route names
+         *     it (`byot_trunk_in_emergency_route`). Refused with 403
+         *     (`byot_trunk_staff_managed`) on a trunk that support manages.
+         */
+        delete: operations["deleteByotTrunk"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a BYOT trunk
+         * @description Send only the members you change. A list you send replaces the stored list (`peers` of an
+         *     outbound trunk, `sources` of an inbound one). Send `password: null` to remove the password,
+         *     and `username: null` to remove both. `direction`, `label` and `addresses` cannot change.
+         *     The same refusals as on create, and 403 (`byot_trunk_staff_managed`) on a trunk that
+         *     support manages. `active: false` is refused with 409 (`byot_trunk_in_emergency_route`)
+         *     while your emergency route names the trunk.
+         */
+        patch: operations["updateByotTrunk"];
+        trace?: never;
+    };
+    "/v1/outbound-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your outbound routes
+         * @description Ordered by prefix; the default route (empty prefix) comes first when it exists. A reseller
+         *     user or a reseller credential only: a credential issued for one customer gets 403.
+         */
+        get: operations["listOutboundRoutes"];
+        /**
+         * Replace all your prefix routes
+         * @description Replaces every route that has a prefix with the list you send, in one step, so your own
+         *     system can keep the routes in step with it. The default route is not touched. A route you do
+         *     not send is deleted; one you send with the same entries and note is left as it is. A route
+         *     that leaves `note` out keeps its stored note. The whole list is checked first: one refusal
+         *     (422, `source.pointer` names the item, such as `/data/3/attributes/prefix`) changes nothing.
+         *     At most 5,000 routes (`outbound_route_limit_reached`); a prefix may appear once.
+         */
+        put: operations["replaceOutboundRoutes"];
+        /**
+         * Add a route
+         * @description Refused with 422 (`validation_failed`, the member in `source.pointer`): a prefix that is not
+         *     empty or 1 to 15 digits starting 1 to 9; `911`, `933` or an N11 code; an entry that is not
+         *     one of your outbound trunks or `telimatic`; the same entry twice; no entry, or more than 4.
+         *     Refused with 422 `outbound_route_limit_reached` on your 5,001st route with a prefix
+         *     (`meta.limit`; the default route is not counted). Refused with 409 `outbound_route_exists`
+         *     when a route with this prefix exists.
+         */
+        post: operations["createOutboundRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/outbound-routes/{outboundRoute}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The route's `id`. */
+                outboundRoute: components["parameters"]["OutboundRouteId"];
+            };
+            cookie?: never;
+        };
+        /** Read one route */
+        get: operations["getOutboundRoute"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a route
+         * @description Calls to the prefix then take the next shorter route, or the default.
+         */
+        delete: operations["deleteOutboundRoute"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a route's entries or note
+         * @description A member you do not send is left as it is. The prefix cannot change (422); delete the route
+         *     and add a new one. The same refusals as on create.
+         */
+        patch: operations["updateOutboundRoute"];
+        trace?: never;
+    };
+    "/v1/outbound-routes/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which route a number takes
+         * @description Changes nothing. Answers with the route a call to the number takes now, as our edges look
+         *     it up: the longest prefix of the number whose route has an entry the platform can use, then
+         *     the default route. Each of the route's entries says whether it is tried now (`active`). With
+         *     no route, the call goes to `telimatic` and `prefix` is `null`. `911`, `933` and the N11
+         *     codes never use a route (422).
+         */
+        post: operations["checkOutboundRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/outbound-routes/emergency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read your emergency route
+         * @description Your emergency route says where your 911 and 933 calls go: up to 4 entries, tried in order,
+         *     each one of your outbound trunks or `telimatic` (the Telimatic emergency carrier). `data` is
+         *     `null` when you have none: your 911 and 933 calls then go to the Telimatic emergency
+         *     carrier.
+         */
+        get: operations["getEmergencyRoute"];
+        /**
+         * Set your emergency route
+         * @description Sets the whole emergency route: send both `entries` and `callerFormat`. A 911 or 933 call
+         *     tries the entries in order. A trunk that refuses or does not answer passes the call to the
+         *     next entry. `telimatic` is the Telimatic emergency carrier, and it is used only when you list
+         *     it. Each trunk entry must be one of your ACTIVE outbound trunks; while it is listed it can be
+         *     neither deleted nor made inactive (409 `byot_trunk_in_emergency_route`). A trunk entry sends
+         *     the caller as `e164` (`+16295550100`) or `digits` (`16295550100`).
+         */
+        put: operations["setEmergencyRoute"];
+        post?: never;
+        /**
+         * Remove your emergency route
+         * @description Your 911 and 933 calls then go to the Telimatic emergency carrier. Answers 204 also when
+         *     you have no emergency route.
+         */
+        delete: operations["deleteEmergencyRoute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verified-caller-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List verified caller IDs
+         * @description Newest first. Filter by `customer` to list one customer's caller IDs, by `e164` to ask about
+         *     one number, or by `state` to find the ones that are not verified yet.
+         *
+         *     A credential issued for one customer lists that customer's caller IDs only.
+         */
+        get: operations["listVerifiedCallerIds"];
+        put?: never;
+        /**
+         * Add a caller ID (step 1)
+         * @description Adds a number for one customer. It answers **201** with `state: unverified`. Nothing is
+         *     sent to the number, and no other system is called. Then send a code with
+         *     `POST /v1/verified-caller-ids/{verifiedCallerId}/send-code`.
+         *
+         *     **Which numbers are accepted.** A North American Numbering Plan number: `+1` and 10
+         *     digits. These are refused with a **422**:
+         *
+         *     - a number that is not `+1` and 10 digits;
+         *     - a `+1 900` number, which is a premium-rate number (`validation_failed`, with the words
+         *       `A 900 number is a premium-rate number. It cannot be a caller ID.`);
+         *     - a number that is already one of this customer's phone numbers (it needs no proof);
+         *     - a number that this platform holds for another account. The answer is
+         *       `Not available. Support settles it.` and says no more, so it does not show who has the
+         *       number.
+         *
+         *     A number that a port to this platform has not completed yet is accepted: it is not one of
+         *     the platform's active numbers.
+         *
+         *     **The count limit.** One customer can have 25 caller IDs, verified or not. Support can set
+         *     a different limit for your account, for each of its customers. The limit
+         *     can be 0. A request past the limit answers **422** `caller_id_limit_reached`.
+         *
+         *     **`rightToUseConfirmed` must be `true`.** It records that the customer has the right to
+         *     use the number as its caller ID. The record keeps who sent it and when.
+         *
+         *     **No `Idempotency-Key`.** This request spends no money. The `id` is made from the customer
+         *     and the number, so a second request for the same customer and number answers **409**
+         *     `caller_id_exists` with the `id` of the first one.
+         *
+         *     A credential issued for one customer may add caller IDs for that customer only. A customer
+         *     that is not yours answers **404**.
+         */
+        post: operations["createVerifiedCallerId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verified-caller-ids/{verifiedCallerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one verified caller ID
+         * @description Read it to see its `state`. A caller ID of another customer or account answers **404**,
+         *     not 403: the same answer that an id that names nothing gives.
+         */
+        get: operations["getVerifiedCallerId"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a verified caller ID
+         * @description The customer can no longer show the number. Its SIP trunks stop in less than 2 minutes,
+         *     and the number goes out of the caller ID list of the customer's phone system.
+         *
+         *     **A caller ID that phone-system users still show is not removed.** The answer is a **409**
+         *     `caller_id_in_use`, and `meta.subscriberCount` says how many users show it. Change the
+         *     caller ID of those users in the phone system first, then send the delete again.
+         *     `GET /v1/verified-caller-ids/{verifiedCallerId}/subscribers` lists them.
+         *
+         *     To find the users, this request reads the console's own copy of the phone system's users.
+         *     If that copy cannot be read, the answer is a **503**, nothing is removed, and you can send
+         *     the request again.
+         */
+        delete: operations["deleteVerifiedCallerId"];
+        options?: never;
+        head?: never;
+        /**
+         * Change the label of a verified caller ID
+         * @description Only `label` can change. To use another number, add it as a new caller ID. Every other
+         *     member is owned by the verification: a document that changes one of them is refused with a
+         *     **422**.
+         */
+        patch: operations["updateVerifiedCallerId"];
+        trace?: never;
+    };
+    "/v1/verified-caller-ids/{verifiedCallerId}/subscribers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the phone-system users that show this number
+         * @description The users of the customer's phone system whose caller ID is this number, extension first.
+         *     An empty list means that no user shows the number, and that `DELETE` can remove it.
+         *
+         *     The list comes from the console's own copy of the phone system's users. A change in the
+         *     phone system shows here in a few seconds. If that copy cannot be read, the answer is a
+         *     **503**: it never answers an empty list for "could not be read".
+         */
+        get: operations["listVerifiedCallerIdSubscribers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verified-caller-ids/{verifiedCallerId}/send-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a code (step 2)
+         * @description Sends a 6-digit code to the number: an automated call that says the code
+         *     (`codeMethod: call`), or a text message (`codeMethod: text`). A code before it stops. It
+         *     answers **200** with the caller ID, still `unverified`, and the time when the code stops.
+         *     Then send the code to `POST /v1/verified-caller-ids/{verifiedCallerId}/verify`.
+         *
+         *     **You can change the method each time.** Send this request again with another
+         *     `codeMethod` when the first one did not reach the number.
+         *
+         *     **The code is sent inside this request.**
+         *
+         *     - If the service that sends the code does not answer, the answer is a **502**. A code
+         *       before it stays good, and you can send the same request again. If it did not answer in
+         *       time, the code can still arrive, so it counts for the limits.
+         *     - If it refuses this number with this method (for example, a text to a landline), the
+         *       answer is a **422** `code_not_deliverable`. A repeat gets the same answer. Select the
+         *       other method.
+         *
+         *     **Limits.** A request past a limit answers **429** with `Retry-After`:
+         *
+         *     - 1 code to one number each 60 seconds;
+         *     - 5 codes to one number in 24 hours, counted across every customer on the platform;
+         *     - 20 codes for one customer in 24 hours, and 100 for your account.
+         *
+         *     A code is counted when the request starts, before it is sent. So requests at the same
+         *     moment cannot pass a limit together.
+         *
+         *     **A `verified` caller ID gets no new code.** A verification has no expiry, so the answer
+         *     is a **409** `caller_id_already_verified`.
+         *
+         *     **`Idempotency-Key` is required,** because a code costs money. If you did not get the
+         *     answer, send the same request with the same key: you get the first answer again, marked
+         *     `Idempotent-Replay: true`, and no second code is sent.
+         *
+         *     - **No key** is a **400** `idempotency_key_required`; nothing is sent.
+         *     - **The same key with a different body** is a **422** `idempotency_key_reused`.
+         *     - **The same key while the first request still runs** waits up to 15 seconds, then answers
+         *       **409** `idempotency_key_in_use` with `Retry-After`. Retry with the SAME key.
+         *     - **Only a 200 is kept.** A refused request stores nothing, so the same key may be sent
+         *       again.
+         *
+         *     The body is flat JSON.
+         */
+        post: operations["sendVerifiedCallerIdCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verified-caller-ids/{verifiedCallerId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter the code (step 2)
+         * @description Send the 6-digit code that the call or the text gave. A correct code answers **200** with
+         *     `state: verified` and `verifiedAt` set to now. Then:
+         *
+         *     - the console asks the customer's phone system to add the number to its caller ID list.
+         *       `phoneSystemListState` says when it is there;
+         *     - each SIP trunk of the customer can send the number in less than 2 minutes.
+         *
+         *     - **A wrong code** is a **422** `verification_code_wrong`. `meta.attemptsLeft` says how
+         *       many tries the code has left. After 5 wrong codes the code is closed. The state stays
+         *       `unverified`.
+         *     - **No open code** is a **409** `verification_code_closed`: the code is more than 10
+         *       minutes old, it got 5 wrong codes, or none was sent. Send a new code.
+         *     - **The check could not be made** is a **502** `verification_unavailable`. No try was
+         *       used and the code is still good. Send the same request again.
+         *     - **The phone system was not told** is a **503**: the caller ID is `verified`, and the
+         *       request to update the customer's phone system could not be queued. Send the same request
+         *       again: a repeat on a `verified` caller ID asks again.
+         *
+         *     A try is taken before the code is examined. So requests at the same moment cannot get more
+         *     than 5 tries for one code.
+         *
+         *     The body is flat JSON. This request spends no money and needs no `Idempotency-Key`. A
+         *     request for a caller ID that is already `verified` answers 200 again. If
+         *     `phoneSystemListState` is not `active`, it asks the phone system again.
+         */
+        post: operations["verifyVerifiedCallerId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/messaging-enablements": {
         parameters: {
             query?: never;
@@ -1923,7 +2380,17 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set or clear your note on a phone number
+         * @description `notes` is the one attribute you may change: your own short note on the number, up to 255
+         *     characters. Send `null` or an empty string to remove it. Spaces at either end are removed.
+         *     Everything else about a number has its own endpoint (assign, route, release), so naming any
+         *     other attribute with a CHANGED value is a 422; echoing the document back unchanged is fine.
+         *
+         *     A credential scoped to one customer cannot change a note (**403**). A number that is not
+         *     yours answers **404**.
+         */
+        patch: operations["updatePhoneNumber"];
         trace?: never;
     };
     "/v1/phone-numbers/{phoneNumber}/customer": {
@@ -2423,8 +2890,13 @@ export interface paths {
          *     carries a hand-typed block and nothing else; on an order that holds all five parts, a
          *     written `endUserAddress` is replaced by their render.
          *
+         *     **A suite, unit or floor goes in `serviceStreet2`.** It is optional. The rendered block puts it
+         *     on the street line after the street name (`250 Ehrlich Rd Suite B`), and a carrier that has
+         *     one street-name field receives the street name and the street 2 joined with one space.
+         *
          *     **Each part must be the kind of thing its attribute holds.** `serviceStreetNumber` is the
          *     house number only (`250`, `111C`, `12-34`); `serviceStreetName` is the street only, with no
+         *     city, state, ZIP or country in it; `serviceStreet2` is the suite, unit or floor only, with no
          *     city, state, ZIP or country in it; `serviceCity` is the city only; `serviceState` is a real
          *     two-letter US state or Canadian province code (`GA`, not `XX` and not `AE`); `serviceZip` is a
          *     US ZIP or a Canadian postal code. No part may hold a line break. A value that breaks one of
@@ -2972,9 +3444,10 @@ export interface paths {
          *       after a change, or after a set or clear that failed part way (send it again). `true` does
          *       not prove that a set finished: after a **502**, always send the request again, or compare
          *       `page` with what you sent.
-         *     - `effective` is the page the apps show to a subscriber with no page of its own, or `null`
-         *       when the menu has no entry. `source` says where it comes from: `customer` (this page) or
-         *       `default` (a page our staff set for many customers).
+         *     - `effective` is the page the apps show to a subscriber with no page of its own and no page
+         *       for its role, or `null` when the menu has no entry. `source` says where it comes from:
+         *       `customer` (this page) or `default` (a page our staff set for many customers).
+         *     - `roles` lists the roles of the customer that have a page of their own.
          */
         get: operations["getCustomerAppPage"];
         put?: never;
@@ -3008,10 +3481,59 @@ export interface paths {
         /**
          * Clear a customer's app page
          * @description Removes the customer's page. Its users then have no entry in the menu, except users with a
-         *     page of their own. **204** also when there was no page. A **502**
+         *     page of their own or of their role. **204** also when there was no page. A **502**
          *     means the phone system failed part way; send it again.
          */
         delete: operations["clearCustomerAppPage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/customers/{customer}/app-page/roles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's id. A customer that is not on your account is a 404. */
+                customer: components["parameters"]["CustomerId"];
+                /**
+                 * @description A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+                 *     (`Office%20Manager`). Any other value is a 404.
+                 */
+                role: components["parameters"]["AppPageRole"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the app page of one role of a customer
+         * @description Reads the page of one role of the customer, from our copy of the phone system's settings. It
+         *     shows a change a few seconds after a set or clear. `page` is the role's own page, or `null`.
+         *     `effective` is the page the apps show to a user of that role with no page of its own, and
+         *     `source` says where it comes from: `role`, `customer` or `default`. `complete` reads as on
+         *     the customer's page.
+         */
+        get: operations["getCustomerRoleAppPage"];
+        put?: never;
+        /**
+         * Set the app page of one role of a customer
+         * @description Sets or replaces the page of the users of one role of the customer, for example every
+         *     `Office Manager`. It outranks the customer's page for those users; a subscriber's own page
+         *     still outranks it. With a role page and no customer page, only the users of that role get the
+         *     menu entry. The body, its rules, the answers and the errors are those of
+         *     `POST /v1/customers/{customer}/app-page`. A role that is not one of `AppPageRole` is a **404**
+         *     (`title: No such role`) whose `detail` lists the roles. A role page shows only in an app that
+         *     sends the user's role when it reads its settings. The web phone and the iOS app do, by their
+         *     code; the Android app is not known yet. We have not yet tested a role page on a phone.
+         */
+        post: operations["setCustomerRoleAppPage"];
+        /**
+         * Clear the app page of one role of a customer
+         * @description Removes the page of one role of the customer. Its users then get the customer's page, except
+         *     users with a page of their own. **204** also when there was no page. A **502** means the
+         *     phone system failed part way; send it again.
+         */
+        delete: operations["clearCustomerRoleAppPage"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3192,8 +3714,9 @@ export interface paths {
          *       not prove that a set finished: after a **502**, always send the request again, or compare
          *       `page` with what you sent.
          *     - `effective` is the page the apps show to this subscriber, or `null` when the menu has no entry.
-         *       `source` says where it comes from: `subscriber` (its own page), `customer` (the customer's
-         *       page) or `default` (a page our staff set for many customers).
+         *       `source` says where it comes from: `subscriber` (its own page), `role` (the page of the
+         *       subscriber's role, its `scope`), `customer` (the customer's page) or `default` (a page our
+         *       staff set for many customers).
          */
         get: operations["getSubscriberAppPage"];
         put?: never;
@@ -4519,7 +5042,7 @@ export interface components {
          *     detail.
          * @enum {string}
          */
-        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded";
+        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_route_limit_reached" | "byot_trunk_passwords_unavailable";
         ErrorDocument: {
             errors: components["schemas"]["Error"][];
         };
@@ -4719,6 +5242,23 @@ export interface components {
                     read?: boolean;
                     archived?: boolean;
                     tags?: components["schemas"]["Tags"];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        PhoneNumberUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "phone-numbers";
+                /** Format: uuid */
+                id: string;
+                /**
+                 * @description Only `notes` may CHANGE. Any other attribute may be echoed back with its current
+                 *     value, and is a 422 with a different one.
+                 */
+                attributes?: {
+                    notes?: string | null;
                 } & {
                     [key: string]: unknown;
                 };
@@ -5046,6 +5586,12 @@ export interface components {
                 activatedAt?: string | null;
                 /** Format: date-time */
                 createdAt?: string | null;
+                /**
+                 * @description Your own note on this number, such as "Temp number" or "Main line and 911". `null`
+                 *     means no note. A credential scoped to one customer never sees this member: the note
+                 *     is yours, not your customer's. Change it with `PATCH /v1/phone-numbers/{id}`.
+                 */
+                notes?: string | null;
                 messaging?: components["schemas"]["PhoneNumberMessaging"];
                 voice?: components["schemas"]["PhoneNumberVoice"];
             };
@@ -7296,6 +7842,11 @@ export interface components {
             newBillingNumber?: string | null;
             serviceStreetNumber?: string | null;
             serviceStreetName?: string | null;
+            /**
+             * @description Optional. The suite, unit or floor (`Suite B`). The rendered `endUserAddress` puts it on
+             *     the street line after the street name.
+             */
+            serviceStreet2?: string | null;
             serviceCity?: string | null;
             /** @description A two-letter state or province code. */
             serviceState?: string | null;
@@ -7441,6 +7992,7 @@ export interface components {
                     newBillingNumber?: string | null;
                     serviceStreetNumber?: string | null;
                     serviceStreetName?: string | null;
+                    serviceStreet2?: string | null;
                     serviceCity?: string | null;
                     serviceState?: string | null;
                     serviceZip?: string | null;
@@ -7532,11 +8084,14 @@ export interface components {
         };
         /**
          * @description The primary region chosen for this customer. `partner_default` follows your account's default
-         *     region, so changing that default moves every customer that chose it; `use1` and `usw1` pin
-         *     the customer to one region.
+         *     region, so changing that default moves every customer that chose it; `use1`, `usw1`, `cae1`
+         *     and `cae2` pin the customer to one region. `cae1` (Toronto) and `cae2` (Montreal) are legal
+         *     only with `dataResidencyCountry: CA`. A Canadian region places the customer's phone system
+         *     on that region's Canadian core; calls to and from carriers still pass through our US SIP
+         *     edges, and console data, call recordings and billing stay in the US.
          * @enum {string}
          */
-        CustomerRegionPreference: "partner_default" | "use1" | "usw1";
+        CustomerRegionPreference: "partner_default" | "use1" | "usw1" | "cae1" | "cae2";
         /**
          * @description A SIP transport this customer's phone system offers.
          * @enum {string}
@@ -7750,8 +8305,8 @@ export interface components {
             /** @enum {string} */
             type: "app-pages";
             /**
-             * Format: uuid
-             * @description The customer's id, or the subscriber's.
+             * @description The customer's id, or the subscriber's (both UUIDs). For a role page,
+             *     `<the customer's id>:<the role>`, such as `0198c4a1-9203-74c5-a6d7-819203142536:Office Manager`.
              */
             id: string;
             attributes: components["schemas"]["AppPageAttributes"];
@@ -7760,7 +8315,7 @@ export interface components {
             data: components["schemas"]["AppPage"];
         };
         AppPageAttributes: {
-            /** @description The page set for this customer or subscriber itself; `null` when none is set. */
+            /** @description The page set for this customer, role or subscriber itself; `null` when none is set. */
             page: components["schemas"]["AppPageValue"] | null;
             /**
              * @description `true` when the iOS app, the Android app and the web phone hold the same page (or none).
@@ -7768,17 +8323,31 @@ export interface components {
              */
             complete: boolean;
             /**
-             * @description The page the apps show: to this subscriber, or, for a customer, to a subscriber with no
-             *     page of its own. `null` when the menu has no entry.
+             * @description The page the apps show: to this subscriber; for a role, to a user of that role with no
+             *     page of its own; for a customer, to a user with no page of its own and no page for its
+             *     role. `null` when the menu has no entry.
              */
             effective: components["schemas"]["AppPageValue"] | null;
             /**
-             * @description Where `effective` comes from: `subscriber` (its own page), `customer` (the customer's
-             *     page) or `default` (a page our staff set for many customers). `null` when there is none.
+             * @description Where `effective` comes from: `subscriber` (its own page), `role` (the page of its role,
+             *     or of this role), `customer` (the customer's page) or `default` (a page our staff set for
+             *     many customers). `null` when there is none.
              * @enum {string|null}
              */
-            source: "subscriber" | "customer" | "default" | null;
+            source: "subscriber" | "role" | "customer" | "default" | null;
+            /**
+             * @description Only on a read of a customer's page (`GET /v1/customers/{customer}/app-page`): the roles
+             *     of the customer that have a page of their own, sorted. Read each one with
+             *     `GET /v1/customers/{customer}/app-page/roles/{role}`.
+             */
+            roles?: components["schemas"]["AppPageRole"][];
         };
+        /**
+         * @description A phone-system role, spelled as `GET /v1/pbx/subscribers` shows it in `scope`. In a path,
+         *     percent-encode the space (`Office%20Manager`).
+         * @enum {string}
+         */
+        AppPageRole: "Simple User" | "Basic User" | "Advanced User" | "Call Center Agent" | "Call Center Supervisor" | "Site Manager" | "Office Manager" | "Reseller";
         /**
          * @description The reseller onboarding lifecycle (console ADR-0006). Only `active` opens the portal;
          *     `suspended` is a staff action reachable from any other state.
@@ -8000,6 +8569,7 @@ export interface components {
              *     so nothing sorts or de-duplicates it.
              */
             codecs?: ("PCMU" | "PCMA" | "G722")[];
+            staticHeaders?: components["schemas"]["SipTrunkStaticHeaders"];
             registration?: components["schemas"]["SipTrunkRegistration"];
             /** Format: date-time */
             createdAt?: string | null;
@@ -8033,6 +8603,16 @@ export interface components {
             links?: components["schemas"]["CollectionLinks"];
             meta?: components["schemas"]["DocumentMeta"];
         };
+        /**
+         * @description Header name to value. The edge adds each pair to every call the trunk makes, and your own
+         *     carrier reads it (for example `x-customer`, the code by which the carrier tells which of your
+         *     customers made the call). `{}` when the trunk has none. A trunk takes only the names its
+         *     reseller's carrier takes, at most four; a name is matched in any case and stored lowercase. A
+         *     value is 1 to 64 of letters, digits and `. _ ~ : @ + -`; an empty value is not sent.
+         */
+        SipTrunkStaticHeaders: {
+            [key: string]: string;
+        };
         SipTrunkWritableAttributes: {
             name?: string;
             domainLabel?: string;
@@ -8050,6 +8630,7 @@ export interface components {
             dialPolicy?: components["schemas"]["SipTrunkDialPolicy"];
             mediaMode?: components["schemas"]["SipTrunkMediaMode"];
             codecs?: ("PCMU" | "PCMA" | "G722")[];
+            staticHeaders?: components["schemas"]["SipTrunkStaticHeaders"];
         };
         SipTrunkCreateAttributes: {
             name: string;
@@ -8265,6 +8846,521 @@ export interface components {
          * @enum {string|null}
          */
         CallDisposition: "answered" | "missed" | null;
+        /**
+         * @description `outbound`: we send calls to your carrier. `inbound`: your carrier sends calls to us, over
+         *     UDP or TCP, from its `sources` to the trunk's own addresses. While no inbound address is
+         *     ready, a create with `inbound` is refused with 409 (`byot_addresses_exhausted`).
+         * @enum {string}
+         */
+        TrunkDirection: "outbound" | "inbound";
+        /**
+         * @description How the number is written on the wire. `+e164`: `+17014339304`. `e164`: `17014339304`.
+         *     `nanp10`: `7014339304`.
+         * @enum {string}
+         */
+        NumberFormat: "+e164" | "e164" | "nanp10";
+        /** @description One of the trunk's own addresses. */
+        ByotTrunkAddress: {
+            /** @enum {string} */
+            region: "us-east" | "us-west";
+            /** Format: ipv4 */
+            address: string;
+        };
+        /**
+         * @description One host of your carrier, tried in the order of the list. A host is a DNS name or an IPv4
+         *     address. With no port and no transport, the name is resolved as SIP does (SRV, then A).
+         */
+        ByotTrunkPeer: {
+            /** @example sip.carrier.example */
+            host: string;
+            port?: number;
+            /** @enum {string} */
+            transport?: "udp" | "tcp";
+        };
+        /**
+         * @description One IPv4 address (`203.0.113.7`, the same as `/32`) or range (`203.0.113.0/28`), `/24` to
+         *     `/32`, with no host bits set. Not in a private or reserved range, and holding none of our
+         *     own addresses.
+         * @example 203.0.113.0/28
+         */
+        ByotTrunkSource: string;
+        /**
+         * @description Outbound only (`[]` on an inbound trunk). Up to 5 `X-` header names, or patterns with at
+         *     most one `*` (any run of letters, digits and `-`), that pass from your customers' calls to
+         *     this trunk. Any `X-` name; a name or pattern starting `X-Telimatic` (any case) is refused.
+         */
+        ByotRelayHeaders: string[];
+        /**
+         * @description Outbound only (`{}` on an inbound trunk). Up to 5 headers added to every call to this trunk, name to value. A name is `X-` and 1 to
+         *     40 letters, digits or `-`, kept in the case you write. A value is 1 to 64 characters, each
+         *     one of `A-Z a-z 0-9 . _ ~ : @ + -` or a token `{Header-Name}`, which copies that header from
+         *     the call; when the call has no such header, the line is not sent. A name starting
+         *     `X-Telimatic` (any case) is refused, and a token may not name `X-Telimatic-*`,
+         *     `Authorization` or `Proxy-Authorization`.
+         */
+        ByotStaticHeaders: {
+            [key: string]: string;
+        };
+        ByotTrunk: {
+            /** @enum {string} */
+            type: "byot-trunks";
+            /** Format: uuid */
+            id: string;
+            attributes: components["schemas"]["ByotTrunkAttributes"];
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A trunk as served. The password is never served; `hasPassword` says whether one is set. */
+        ByotTrunkAttributes: {
+            name?: string;
+            direction?: components["schemas"]["TrunkDirection"];
+            /**
+             * @description Our name for the trunk on the wire, `r-` and 10 characters.
+             * @example r-7k2m9q4x1c
+             */
+            readonly label?: string;
+            /** @description The trunk's own two addresses, one in each region. Give both to your carrier. */
+            readonly addresses?: components["schemas"]["ByotTrunkAddress"][];
+            /** @description Outbound only, 1 to 8 hosts of your carrier. An inbound trunk has none (`[]`). */
+            peers?: components["schemas"]["ByotTrunkPeer"][];
+            /**
+             * @description Inbound: 1 to 16 IPv4 addresses or ranges (`/24` to `/32`) your carrier sends calls
+             *     from, written as the network address and the prefix (`203.0.113.7` reads back as
+             *     `203.0.113.7/32`), in address order. Calls from any other address to the trunk's
+             *     addresses are dropped. An outbound trunk has none (`[]`).
+             */
+            sources?: components["schemas"]["ByotTrunkSource"][];
+            calledNumberFormat?: components["schemas"]["NumberFormat"];
+            callingNumberFormat?: components["schemas"]["NumberFormat"];
+            /**
+             * @description Outbound only, optional. Sent only when your carrier asks (a SIP challenge). Required
+             *     when you set a password. Always `null` on an inbound trunk.
+             */
+            username?: string | null;
+            readonly hasPassword?: boolean;
+            relayHeaders?: components["schemas"]["ByotRelayHeaders"];
+            staticHeaders?: components["schemas"]["ByotStaticHeaders"];
+            /**
+             * @description An inactive outbound trunk is skipped in every route; an inactive inbound trunk takes no
+             *     call. It keeps its addresses and its monthly charge.
+             */
+            active?: boolean;
+            /** @description Your monthly rate for a trunk. */
+            readonly monthlyCharge?: {
+                /**
+                 * @description A decimal string.
+                 * @example 200.00
+                 */
+                amount: string;
+                /** @enum {string} */
+                currency: "USD";
+            };
+            /** Format: date-time */
+            readonly createdAt?: string;
+            /** Format: date-time */
+            readonly updatedAt?: string;
+        };
+        ByotTrunkDocumentResponse: {
+            data: components["schemas"]["ByotTrunk"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        ByotTrunkCollectionDocument: {
+            data: components["schemas"]["ByotTrunk"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        ByotTrunkCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "byot-trunks";
+                attributes: {
+                    name: string;
+                    direction: components["schemas"]["TrunkDirection"];
+                    /** @description Outbound only, and required there. */
+                    peers?: components["schemas"]["ByotTrunkPeer"][];
+                    /** @description Inbound only, and required there. */
+                    sources?: components["schemas"]["ByotTrunkSource"][];
+                    calledNumberFormat?: components["schemas"]["NumberFormat"];
+                    callingNumberFormat?: components["schemas"]["NumberFormat"];
+                    username?: string | null;
+                    /** @description Optional. Never returned. Stored encrypted. Needs a username. */
+                    password?: string | null;
+                    relayHeaders?: components["schemas"]["ByotRelayHeaders"];
+                    staticHeaders?: components["schemas"]["ByotStaticHeaders"];
+                    /** @default true */
+                    active: boolean;
+                };
+            };
+        };
+        ByotTrunkUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "byot-trunks";
+                /** Format: uuid */
+                id: string;
+                attributes: {
+                    name?: string;
+                    /** @description Outbound only. */
+                    peers?: components["schemas"]["ByotTrunkPeer"][];
+                    /** @description Inbound only. */
+                    sources?: components["schemas"]["ByotTrunkSource"][];
+                    calledNumberFormat?: components["schemas"]["NumberFormat"];
+                    callingNumberFormat?: components["schemas"]["NumberFormat"];
+                    username?: string | null;
+                    /** @description Never returned. `null` removes the password. */
+                    password?: string | null;
+                    relayHeaders?: components["schemas"]["ByotRelayHeaders"];
+                    staticHeaders?: components["schemas"]["ByotStaticHeaders"];
+                    active?: boolean;
+                };
+            };
+        };
+        /**
+         * @description The `id` of one of your outbound trunks, or `telimatic` for our own termination.
+         * @example telimatic
+         */
+        RouteEntry: string;
+        /**
+         * @description The `id` of one of your active outbound trunks, or `telimatic` for the Telimatic emergency
+         *     carrier.
+         * @example telimatic
+         */
+        EmergencyRouteEntry: string;
+        EmergencyRouteAttributes: {
+            /** @description The entries in the order a 911 or 933 call tries them. */
+            entries?: components["schemas"]["EmergencyRouteEntry"][];
+            /**
+             * @description How a trunk entry sends the caller.
+             * @enum {string}
+             */
+            callerFormat?: "e164" | "digits";
+            /** Format: date-time */
+            readonly createdAt?: string;
+            /** Format: date-time */
+            readonly updatedAt?: string;
+        };
+        /** @description Your emergency route, or `null` (on a read) when you have none. */
+        EmergencyRoute: {
+            /** @enum {string} */
+            type: "outbound-emergency-routes";
+            /** Format: uuid */
+            id: string;
+            attributes: components["schemas"]["EmergencyRouteAttributes"];
+        } | null;
+        EmergencyRouteDocument: {
+            data: components["schemas"]["EmergencyRoute"];
+        };
+        EmergencyRouteRequest: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-emergency-routes";
+                attributes: {
+                    entries: components["schemas"]["EmergencyRouteEntry"][];
+                    /** @enum {string} */
+                    callerFormat: "e164" | "digits";
+                };
+            };
+        };
+        OutboundRoute: {
+            /** @enum {string} */
+            type: "outbound-routes";
+            /** Format: uuid */
+            id: string;
+            attributes: components["schemas"]["OutboundRouteAttributes"];
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A route as served. */
+        OutboundRouteAttributes: {
+            /**
+             * @description Digits, country code first, no `+`. Empty for the default route.
+             * @example 16292589668
+             */
+            prefix?: string;
+            /** @description The entries in the order a call tries them. */
+            entries?: components["schemas"]["RouteEntry"][];
+            note?: string | null;
+            /** Format: date-time */
+            readonly createdAt?: string;
+            /** Format: date-time */
+            readonly updatedAt?: string;
+        };
+        OutboundRouteDocumentResponse: {
+            data: components["schemas"]["OutboundRoute"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        OutboundRouteCollectionDocument: {
+            data: components["schemas"]["OutboundRoute"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        OutboundRouteCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-routes";
+                attributes: {
+                    prefix: string;
+                    entries: components["schemas"]["RouteEntry"][];
+                    note?: string | null;
+                };
+            };
+        };
+        OutboundRouteUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-routes";
+                /** Format: uuid */
+                id: string;
+                attributes: {
+                    entries?: components["schemas"]["RouteEntry"][];
+                    note?: string | null;
+                };
+            };
+        };
+        OutboundRouteReplaceRequest: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-routes";
+                attributes: {
+                    prefix: string;
+                    entries: components["schemas"]["RouteEntry"][];
+                    /** @description Left out, the stored note is kept. */
+                    note?: string | null;
+                };
+            }[];
+        };
+        OutboundRouteReplaceResultDocument: {
+            meta: {
+                created: number;
+                changed: number;
+                deleted: number;
+                unchanged: number;
+            };
+        };
+        RouteCheckRequest: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-route-checks";
+                attributes: {
+                    /** @description The number as E.164, with or without `+`. */
+                    number: string;
+                };
+            };
+        };
+        RouteCheckDocument: {
+            data: {
+                /** @enum {string} */
+                type: "outbound-route-checks";
+                /** @description The number's digits. */
+                id: string;
+                attributes: {
+                    number: string;
+                    /** @description The prefix of the route that matched; `null` when none did. */
+                    prefix: string | null;
+                    entries: {
+                        /** @enum {string} */
+                        kind: "trunk" | "telimatic";
+                        /** Format: uuid */
+                        trunk?: string;
+                        name: string;
+                        active: boolean;
+                    }[];
+                };
+            };
+        };
+        /**
+         * @description A stored value. `unverified`: the number was added and no correct code was entered yet.
+         *     `verified`: a correct code was entered. The only change is `unverified` to `verified`. A
+         *     verification has no expiry.
+         * @enum {string}
+         */
+        VerifiedCallerIdState: "unverified" | "verified";
+        /**
+         * @description How the code goes to the number. `call`: an automated call says the code; it
+         *     works for a landline, a mobile and a number behind a menu (see `extension`). `text`: a
+         *     text message; it works only for a number that can get text messages.
+         * @enum {string}
+         */
+        CodeMethod: "call" | "text";
+        VerifiedCallerId: {
+            /** @enum {string} */
+            type: "verified-caller-ids";
+            /**
+             * Format: uuid
+             * @description Made from the customer and the number, so one customer has at most one verified caller
+             *     ID for one number, and the id is the same after the number is removed and added again.
+             */
+            id: string;
+            attributes: components["schemas"]["VerifiedCallerIdAttributes"];
+            relationships: {
+                /** @description The customer that can show this number. */
+                customer: components["schemas"]["RelationshipToOne"];
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        VerifiedCallerIdAttributes: {
+            /**
+             * @description The number, in E.164 with the leading `+`. A North American Numbering Plan number.
+             * @example +15105550119
+             */
+            e164: string;
+            /** @description Your own name for the number. Nobody outside your account sees it. */
+            label: string | null;
+            state: components["schemas"]["VerifiedCallerIdState"];
+            /**
+             * @description How the open code was sent. `null` when no code is open: none was sent, the last one
+             *     stopped, or the number is verified.
+             */
+            codeMethod: components["schemas"]["CodeMethod"] | null;
+            /** @description The keys that the call of the open code pressed after it was answered. `null` for a text, when none were given, and when no code is open. */
+            extension: string | null;
+            /**
+             * Format: date-time
+             * @description When the open code was sent. `null` when no code is open.
+             */
+            codeSentAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the open code stops, 10 minutes after `codeSentAt`. `null` when no code is open.
+             */
+            codeExpiresAt: string | null;
+            /**
+             * Format: date-time
+             * @description The earliest time a new code can be sent to this number. `null` when one can be sent
+             *     now.
+             */
+            nextCodeAt: string | null;
+            /** @description The tries that the open code has left. `null` when no code is open. */
+            attemptsLeft: number | null;
+            /**
+             * Format: date-time
+             * @description When the number was verified. `null` while the state is `unverified`.
+             */
+            verifiedAt: string | null;
+            /** @description How the correct code was sent. `null` while the state is `unverified`. It is kept with the caller ID, not with the code. */
+            verifiedMethod: components["schemas"]["CodeMethod"] | null;
+            /**
+             * @description The state of the number in the caller ID list of the customer's phone system. `null`
+             *     when no list entry is owed: the number is not verified, the customer has no phone
+             *     system, or this platform holds the number for a different account. See "The
+             *     phone-system list" above.
+             * @enum {string|null}
+             */
+            phoneSystemListState: "pending" | "provisioning" | "active" | "failed" | null;
+            /**
+             * @description Why the state is `failed`, in words. When this platform holds the number for a
+             *     different account, the state is `null` and this says so. `null` in each other case.
+             */
+            phoneSystemListReason: string | null;
+            /**
+             * @description `true` while one or more users of the customer's phone system show this number as their
+             *     caller ID. `DELETE` refuses a caller ID that is in use. `null` when the console could
+             *     not read its copy of the phone system's users.
+             */
+            inUse: boolean | null;
+            /** @description How many users of the customer's phone system show this number as their caller ID. `null` when the users could not be read. */
+            subscriberCount: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        VerifiedCallerIdDocumentResponse: {
+            data: components["schemas"]["VerifiedCallerId"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        VerifiedCallerIdCollectionDocument: {
+            data: components["schemas"]["VerifiedCallerId"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        VerifiedCallerIdCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "verified-caller-ids";
+                attributes: {
+                    /**
+                     * @description The number to add. E.164 with the leading `+`; a North American number in a
+                     *     common written form (`(510) 555-0119`, `510-555-0119`, `+1 510.555.0119`:
+                     *     spaces, brackets, hyphens and dots) is accepted and stored as E.164.
+                     * @example +15105550119
+                     */
+                    e164: string;
+                    label?: string | null;
+                    /**
+                     * @description Must be `true`: the customer has the right to use this number as its caller
+                     *     ID. Write-only; the record keeps who confirmed it and when.
+                     * @constant
+                     */
+                    rightToUseConfirmed: true;
+                };
+                relationships: {
+                    customer: components["schemas"]["RelationshipToOne"];
+                };
+            };
+        };
+        VerifiedCallerIdUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "verified-caller-ids";
+                /** Format: uuid */
+                id: string;
+                attributes: {
+                    label: string | null;
+                };
+            };
+        };
+        /**
+         * @description For `codeMethod: call` only: keys to press after the call is answered, for a number that a
+         *     menu answers. Digits, `A` to `D`, `*` and `#` are pressed; `w` waits half a second and `W`
+         *     waits one second. `ww2` waits one second, then presses 2. At most 20 characters. Refused
+         *     with `codeMethod: text`. The record of the code keeps the keys.
+         * @example ww2
+         */
+        CallExtension: string | null;
+        SendCodeRequest: {
+            codeMethod: components["schemas"]["CodeMethod"];
+            extension?: components["schemas"]["CallExtension"];
+        };
+        VerifyCodeRequest: {
+            /**
+             * @description The 6-digit code, as a string so a leading zero is kept.
+             * @example 407193
+             */
+            code: string;
+        };
+        /**
+         * @description One user of the customer's phone system. This is the subscriber resource that
+         *     `GET /v1/pbx/subscribers` serves. Only the members that this list needs are spelled out
+         *     here.
+         */
+        CallerIdSubscriber: {
+            /** @constant */
+            type: "subscribers";
+            /** Format: uuid */
+            id: string;
+            attributes: {
+                /** @description The extension. */
+                user?: string;
+                domain?: string;
+                displayName?: string | null;
+                /** @description The number that this user shows on outbound calls. */
+                callerIdNumber?: string | null;
+                /** @description What the row is (`user`, `domain` for the domain template, and so on), as on `GET /v1/pbx/subscribers`. */
+                kind?: string;
+            } & {
+                [key: string]: unknown;
+            };
+            relationships?: {
+                [key: string]: unknown;
+            };
+        };
+        CallerIdSubscriberCollectionDocument: {
+            data: components["schemas"]["CallerIdSubscriber"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
         PbxCallRequest: {
             data: {
                 /** @enum {string} */
@@ -9146,12 +10242,175 @@ export interface components {
                 "application/vnd.api+json": components["schemas"]["ErrorDocument"];
             };
         };
+        /**
+         * @description A route with this prefix exists (`outbound_route_exists`). Change that route, or delete it
+         *     first. Nothing was changed.
+         */
+        OutboundRouteConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "409",
+                 *           "code": "outbound_route_exists",
+                 *           "title": "Route exists",
+                 *           "detail": "You have a route for the prefix 1407. Change that route, or delete it first.",
+                 *           "source": {
+                 *             "pointer": "/data/attributes/prefix"
+                 *           }
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The request clashes with what exists. `code` says which: `byot_addresses_exhausted` (no
+         *     address is free for a new trunk), `byot_trunk_in_route` (a route names the trunk;
+         *     `meta.routes` is the count) or `byot_trunk_in_emergency_route` (your emergency route names
+         *     the trunk, so it can be neither deleted nor made inactive; `meta.emergencyRoutes` is 1).
+         *     Nothing was changed.
+         */
+        ByotTrunkConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "409",
+                 *           "code": "byot_addresses_exhausted",
+                 *           "title": "No address free",
+                 *           "detail": "No address is free for a new trunk. Contact support."
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description A trunk password cannot be stored on our side right now
+         *     (`code: byot_trunk_passwords_unavailable`). Nothing was changed. Save without a password,
+         *     or contact support.
+         */
+        ByotTrunkPasswordsUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "503",
+                 *           "code": "byot_trunk_passwords_unavailable",
+                 *           "title": "Trunk passwords unavailable",
+                 *           "detail": "A trunk password cannot be stored right now. Save the trunk without a password, or contact support.",
+                 *           "source": {
+                 *             "pointer": "/data/attributes/password"
+                 *           }
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
         /** @description Too many requests (`code: rate_limited`). */
         RateLimited: {
             headers: {
                 [name: string]: unknown;
             };
             content: {
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description A limit on codes was reached (`code: rate_limited`). `Retry-After` and
+         *     `meta.retryAfterSeconds` say when the request can succeed. `meta.limit` names the limit:
+         *     `resend_wait` (60 seconds between two codes to one number), `number_daily`,
+         *     `customer_daily` or `account_daily`. Nothing was sent.
+         */
+        CodeLimitReached: {
+            headers: {
+                /** @description Seconds to wait before the request can succeed. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "429",
+                 *           "code": "rate_limited",
+                 *           "title": "Too many codes",
+                 *           "detail": "You can send a new code to +15105550119 in 48 seconds.",
+                 *           "meta": {
+                 *             "limit": "resend_wait",
+                 *             "retryAfterSeconds": 48
+                 *           }
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The service that sends the code did not answer, or answered with a fault
+         *     (`code: verification_unavailable`). The state did not change, and a code before it stays
+         *     good. A fault counts for no limit. No answer in time counts, because the code can still
+         *     arrive. Send the same request again, with the same `Idempotency-Key`.
+         */
+        CodeNotSent: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "502",
+                 *           "code": "verification_unavailable",
+                 *           "title": "Code not sent",
+                 *           "detail": "The code was not sent. Nothing changed. Send the same request again."
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The console could not read its copy of the phone system's users. Nothing was changed. Send
+         *     the same request again.
+         */
+        UsersNotReadable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "503",
+                 *           "title": "Users not readable",
+                 *           "detail": "The users of the phone system could not be read. Nothing was changed. Send the same request again."
+                 *         }
+                 *       ]
+                 *     }
+                 */
                 "application/vnd.api+json": components["schemas"]["ErrorDocument"];
             };
         };
@@ -9186,6 +10445,11 @@ export interface components {
         TenantId: string;
         /** @description The customer's id. A customer that is not on your account is a 404. */
         CustomerId: string;
+        /**
+         * @description A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+         *     (`Office%20Manager`). Any other value is a 404.
+         */
+        AppPageRole: components["schemas"]["AppPageRole"];
         /** @description The PBX subscriber's id. */
         PbxSubscriberId: string;
         /** @description The device registration's id. */
@@ -9247,6 +10511,19 @@ export interface components {
         SipTrunkIpId: string;
         /** @description The destination's id. */
         SipTrunkTargetId: string;
+        /** @description The trunk's `id`. */
+        ByotTrunkId: string;
+        /** @description The route's `id`. */
+        OutboundRouteId: string;
+        /** @description The verified caller ID's `id`. */
+        VerifiedCallerIdId: string;
+        /**
+         * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+         *     own reference. The same key and body return the first answer; a different body on a used
+         *     key is refused.
+         * @example 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+         */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -11061,7 +12338,10 @@ export interface operations {
                  *         "id": "0198c4a1-3c4d-7e5f-9061-2b3c4d5e6f70",
                  *         "attributes": {
                  *           "dialPolicy": "nanp",
-                 *           "enabled": false
+                 *           "enabled": false,
+                 *           "staticHeaders": {
+                 *             "x-customer": "convovz"
+                 *           }
                  *         }
                  *       }
                  *     }
@@ -13294,6 +14574,1359 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    listByotTrunks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                "filter[direction]"?: components["schemas"]["TrunkDirection"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of your trunks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ByotTrunkCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createByotTrunk: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+                 *     own reference. The same key and body return the first answer; a different body on a used
+                 *     key is refused.
+                 * @example 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/vnd.api+json": components["schemas"]["ByotTrunkCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The trunk, with its two addresses. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ByotTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ByotTrunkConflict"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["ByotTrunkPasswordsUnavailable"];
+        };
+    };
+    getByotTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The trunk's `id`. */
+                byotTrunk: components["parameters"]["ByotTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trunk. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ByotTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteByotTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The trunk's `id`. */
+                byotTrunk: components["parameters"]["ByotTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ByotTrunkConflict"];
+        };
+    };
+    updateByotTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The trunk's `id`. */
+                byotTrunk: components["parameters"]["ByotTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/vnd.api+json": components["schemas"]["ByotTrunkUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The trunk as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ByotTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ByotTrunkConflict"];
+            422: components["responses"]["UnprocessableDocument"];
+            503: components["responses"]["ByotTrunkPasswordsUnavailable"];
+        };
+    };
+    listOutboundRoutes: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /** @description The route with exactly this prefix (digits; empty for the default route). */
+                "filter[prefix]"?: string;
+                /** @description The routes that name this outbound trunk. */
+                "filter[trunk]"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of your routes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["OutboundRouteCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    replaceOutboundRoutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/vnd.api+json": components["schemas"]["OutboundRouteReplaceRequest"];
+            };
+        };
+        responses: {
+            /** @description The counts of what changed. Read the list with GET. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["OutboundRouteReplaceResultDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    createOutboundRoute: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+                 *     own reference. The same key and body return the first answer; a different body on a used
+                 *     key is refused.
+                 * @example 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "outbound-routes",
+                 *         "attributes": {
+                 *           "prefix": "16292589668",
+                 *           "entries": [
+                 *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
+                 *             "telimatic"
+                 *           ]
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["OutboundRouteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The route as stored. It reaches our edges in seconds. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["OutboundRouteDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["OutboundRouteConflict"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    getOutboundRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The route's `id`. */
+                outboundRoute: components["parameters"]["OutboundRouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The route. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["OutboundRouteDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteOutboundRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The route's `id`. */
+                outboundRoute: components["parameters"]["OutboundRouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateOutboundRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The route's `id`. */
+                outboundRoute: components["parameters"]["OutboundRouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/vnd.api+json": components["schemas"]["OutboundRouteUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The route as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["OutboundRouteDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    checkOutboundRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "outbound-route-checks",
+                 *         "attributes": {
+                 *           "number": "+16292589668"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["RouteCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description The route that matches, or none (then the call goes to `telimatic`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "outbound-route-checks",
+                     *         "id": "16292589668",
+                     *         "attributes": {
+                     *           "number": "+16292589668",
+                     *           "prefix": "16292589668",
+                     *           "entries": [
+                     *             {
+                     *               "kind": "trunk",
+                     *               "trunk": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
+                     *               "name": "PupPilot Twilio",
+                     *               "active": true
+                     *             },
+                     *             {
+                     *               "kind": "telimatic",
+                     *               "name": "Telimatic termination",
+                     *               "active": true
+                     *             }
+                     *           ]
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["RouteCheckDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    getEmergencyRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your emergency route, or `data` null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "outbound-emergency-routes",
+                     *         "id": "5f0c6a2e-1d2b-5c3d-9e4f-0a1b2c3d4e5f",
+                     *         "attributes": {
+                     *           "entries": [
+                     *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
+                     *             "telimatic"
+                     *           ],
+                     *           "callerFormat": "e164",
+                     *           "createdAt": "2026-12-09T15:04:05.000000Z",
+                     *           "updatedAt": "2026-12-09T15:04:05.000000Z"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["EmergencyRouteDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setEmergencyRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "outbound-emergency-routes",
+                 *         "attributes": {
+                 *           "entries": [
+                 *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
+                 *             "telimatic"
+                 *           ],
+                 *           "callerFormat": "e164"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["EmergencyRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Your emergency route as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["EmergencyRouteDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    deleteEmergencyRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listVerifiedCallerIds: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 * @example -createdAt
+                 */
+                sort?: string;
+                /** @description The caller IDs of this customer (its `id` in `/v1/customers`). */
+                "filter[customer]"?: string;
+                /**
+                 * @description The caller IDs for this number, in E.164 with the leading `+` (URL-encoded as `%2B`).
+                 * @example +15105550119
+                 */
+                "filter[e164]"?: string;
+                /** @description The caller IDs in this state. */
+                "filter[state]"?: components["schemas"]["VerifiedCallerIdState"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of verified caller IDs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "type": "verified-caller-ids",
+                     *           "id": "5b0f6f0e-8a57-5d2c-9d0b-3a1c7e2f4b68",
+                     *           "attributes": {
+                     *             "e164": "+14155550142",
+                     *             "label": "Main line. Port date is March 3.",
+                     *             "state": "verified",
+                     *             "codeMethod": null,
+                     *             "extension": null,
+                     *             "codeSentAt": null,
+                     *             "codeExpiresAt": null,
+                     *             "nextCodeAt": null,
+                     *             "attemptsLeft": null,
+                     *             "verifiedAt": "2026-11-12T17:03:40Z",
+                     *             "verifiedMethod": "call",
+                     *             "phoneSystemListState": "active",
+                     *             "phoneSystemListReason": null,
+                     *             "inUse": true,
+                     *             "subscriberCount": 4,
+                     *             "createdAt": "2026-11-12T17:02:10Z",
+                     *             "updatedAt": "2026-11-12T17:03:40Z"
+                     *           },
+                     *           "relationships": {
+                     *             "customer": {
+                     *               "data": {
+                     *                 "type": "customers",
+                     *                 "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *               }
+                     *             }
+                     *           },
+                     *           "links": {
+                     *             "self": "https://api.example.com/v1/verified-caller-ids/5b0f6f0e-8a57-5d2c-9d0b-3a1c7e2f4b68"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": {
+                     *           "size": 25,
+                     *           "nextCursor": null
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description Verified caller IDs are not turned on for your account. Every path of this resource is a 404 then. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createVerifiedCallerId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "verified-caller-ids",
+                 *         "attributes": {
+                 *           "e164": "+15105550119",
+                 *           "label": "Oakland office",
+                 *           "rightToUseConfirmed": true
+                 *         },
+                 *         "relationships": {
+                 *           "customer": {
+                 *             "data": {
+                 *               "type": "customers",
+                 *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["VerifiedCallerIdCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller ID, `unverified`. No code was sent yet. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "verified-caller-ids",
+                     *         "id": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731",
+                     *         "attributes": {
+                     *           "e164": "+15105550119",
+                     *           "label": "Oakland office",
+                     *           "state": "unverified",
+                     *           "codeMethod": null,
+                     *           "extension": null,
+                     *           "codeSentAt": null,
+                     *           "codeExpiresAt": null,
+                     *           "nextCodeAt": null,
+                     *           "attemptsLeft": null,
+                     *           "verifiedAt": null,
+                     *           "verifiedMethod": null,
+                     *           "phoneSystemListState": null,
+                     *           "phoneSystemListReason": null,
+                     *           "inUse": false,
+                     *           "subscriberCount": 0,
+                     *           "createdAt": "2026-12-04T18:00:05Z",
+                     *           "updatedAt": "2026-12-04T18:00:05Z"
+                     *         },
+                     *         "relationships": {
+                     *           "customer": {
+                     *             "data": {
+                     *               "type": "customers",
+                     *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description The `customer` relationship names a customer that is not yours. Or verified caller IDs
+             *     are not turned on for your account: every path of this resource is a 404 then.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "404",
+                     *           "title": "Customer not found",
+                     *           "detail": "No customer of yours has that id."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description This customer already has this number as a caller ID (`code: caller_id_exists`).
+             *     `meta.verifiedCallerId` is its id. If it is `unverified`, send it a code.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "caller_id_exists",
+                     *           "title": "Caller ID already added",
+                     *           "detail": "+15105550119 is already a caller ID of this customer.",
+                     *           "meta": {
+                     *             "verifiedCallerId": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The number or the document was refused: the number is not a North American number
+             *     (`code: validation_failed`), is a `+1 900` premium-rate number
+             *     (`code: validation_failed`), is already one of this customer's phone numbers
+             *     (`code: number_already_yours`), is not available (`code: number_not_available`), the
+             *     customer has its full count of caller IDs (`code: caller_id_limit_reached`), or
+             *     `rightToUseConfirmed` is not `true`. Each error's `source.pointer` names the member.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
+    getVerifiedCallerId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The verified caller ID. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteVerifiedCallerId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. No body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Phone-system users still show this number (`code: caller_id_in_use`). Nothing was removed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "caller_id_in_use",
+                     *           "title": "Caller ID in use",
+                     *           "detail": "4 users show +14155550142. Change the caller ID of these users first.",
+                     *           "meta": {
+                     *             "subscriberCount": 4
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The caller ID IS removed, and the request to update the customer's phone system could not
+             *     be queued. Support repairs the phone system; you do not need to send the request again.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "500",
+                     *           "title": "Phone system not updated",
+                     *           "detail": "The caller ID +14155550142 was removed, but the phone system was not updated. Support repairs it. You do not need to do it again."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["UsersNotReadable"];
+        };
+    };
+    updateVerifiedCallerId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "verified-caller-ids",
+                 *         "id": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731",
+                 *         "attributes": {
+                 *           "label": "Oakland office, front desk"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["VerifiedCallerIdUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The verified caller ID, with the new label. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+        };
+    };
+    listVerifiedCallerIdSubscribers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+            };
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the users that show this number. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "type": "subscribers",
+                     *           "id": "6f98cc5d-5248-5100-9967-8606e2993077",
+                     *           "attributes": {
+                     *             "user": "101",
+                     *             "domain": "harbor-dental.example",
+                     *             "displayName": "Front desk",
+                     *             "callerIdNumber": "+14155550142",
+                     *             "kind": "user"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": {
+                     *           "size": 25,
+                     *           "nextCursor": null
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["CallerIdSubscriberCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["UsersNotReadable"];
+        };
+    };
+    sendVerifiedCallerIdCode: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+                 *     own reference. The same key and body return the first answer; a different body on a used
+                 *     key is refused.
+                 * @example 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller ID. A code is on its way to the number. */
+            200: {
+                headers: {
+                    /** @description `true` when this is the stored answer to an earlier request with the same `Idempotency-Key`. Absent on a fresh answer. */
+                    "Idempotent-Replay"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "verified-caller-ids",
+                     *         "id": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731",
+                     *         "attributes": {
+                     *           "e164": "+15105550119",
+                     *           "label": "Oakland office",
+                     *           "state": "unverified",
+                     *           "codeMethod": "call",
+                     *           "extension": "ww2",
+                     *           "codeSentAt": "2026-12-04T18:00:35Z",
+                     *           "codeExpiresAt": "2026-12-04T18:10:35Z",
+                     *           "nextCodeAt": "2026-12-04T18:01:35Z",
+                     *           "attemptsLeft": 5,
+                     *           "verifiedAt": null,
+                     *           "verifiedMethod": null,
+                     *           "phoneSystemListState": null,
+                     *           "phoneSystemListReason": null,
+                     *           "inUse": false,
+                     *           "subscriberCount": 0,
+                     *           "createdAt": "2026-12-04T18:00:05Z",
+                     *           "updatedAt": "2026-12-04T18:00:35Z"
+                     *         },
+                     *         "relationships": {
+                     *           "customer": {
+                     *             "data": {
+                     *               "type": "customers",
+                     *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdDocumentResponse"];
+                };
+            };
+            /**
+             * @description The `Idempotency-Key` header is missing (`code: idempotency_key_required`) or is not 1 to
+             *     255 printable ASCII characters (`code: idempotency_key_invalid`), or the body has a member
+             *     that this request does not take (`code: unknown_member`). Nothing was sent.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The caller ID is already `verified` (`code: caller_id_already_verified`). Or the first
+             *     request with this `Idempotency-Key` is still running (`code: idempotency_key_in_use`):
+             *     retry after `Retry-After` with the SAME key.
+             */
+            409: {
+                headers: {
+                    /** @description Sent with `idempotency_key_in_use` only. Seconds to wait before the retry. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "caller_id_already_verified",
+                     *           "title": "Already verified",
+                     *           "detail": "+14155550142 is verified. It needs no new code."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The service that sends the code refused this number with this method
+             *     (`code: code_not_deliverable`): select the other method. Or the body was refused:
+             *     `extension` with `codeMethod: text`, or a value past its limit
+             *     (`code: validation_failed`). Or the `Idempotency-Key` was used with a different body
+             *     (`code: idempotency_key_reused`).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "422",
+                     *           "code": "code_not_deliverable",
+                     *           "title": "Code not deliverable",
+                     *           "detail": "A code cannot go to this number in this way. Select the other method.",
+                     *           "source": {
+                     *             "pointer": "/codeMethod"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["CodeLimitReached"];
+            502: components["responses"]["CodeNotSent"];
+        };
+    };
+    verifyVerifiedCallerId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The verified caller ID's `id`. */
+                verifiedCallerId: components["parameters"]["VerifiedCallerIdId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "407193"
+                 *     }
+                 */
+                "application/json": components["schemas"]["VerifyCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller ID, `verified`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "verified-caller-ids",
+                     *         "id": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731",
+                     *         "attributes": {
+                     *           "e164": "+15105550119",
+                     *           "label": "Oakland office",
+                     *           "state": "verified",
+                     *           "codeMethod": null,
+                     *           "extension": null,
+                     *           "codeSentAt": null,
+                     *           "codeExpiresAt": null,
+                     *           "nextCodeAt": null,
+                     *           "attemptsLeft": null,
+                     *           "verifiedAt": "2026-12-04T18:02:31Z",
+                     *           "verifiedMethod": "call",
+                     *           "phoneSystemListState": "pending",
+                     *           "phoneSystemListReason": null,
+                     *           "inUse": false,
+                     *           "subscriberCount": 0,
+                     *           "createdAt": "2026-12-04T18:00:05Z",
+                     *           "updatedAt": "2026-12-04T18:02:31Z"
+                     *         },
+                     *         "relationships": {
+                     *           "customer": {
+                     *             "data": {
+                     *               "type": "customers",
+                     *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VerifiedCallerIdDocumentResponse"];
+                };
+            };
+            /** @description The body has a member that this request does not take (`code: unknown_member`). No try was used. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No code is open for this caller ID (`code: verification_code_closed`): send a new code. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "verification_code_closed",
+                     *           "title": "No open code",
+                     *           "detail": "The code is more than 10 minutes old. Send a new code."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The code is not correct (`code: verification_code_wrong`; `meta.attemptsLeft` is the
+             *     number of tries that remain), or `code` is not 6 digits (`code: validation_failed`,
+             *     which uses no try).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "422",
+                     *           "code": "verification_code_wrong",
+                     *           "title": "Wrong code",
+                     *           "detail": "That code is not correct. You have 3 tries left.",
+                     *           "source": {
+                     *             "pointer": "/code"
+                     *           },
+                     *           "meta": {
+                     *             "attemptsLeft": 3
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The code could not be checked now (`code: verification_unavailable`). No try was used
+             *     and the code is still good. Send the same request again.
+             */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "502",
+                     *           "code": "verification_unavailable",
+                     *           "title": "Verification unavailable",
+                     *           "detail": "The code could not be checked. No try was used. Send the same request again."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The caller ID IS `verified`, and the request to update the customer's phone system could
+             *     not be queued. Send the same request again: a repeat on a `verified` caller ID answers 200
+             *     and asks again.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "503",
+                     *           "title": "Phone system not updated",
+                     *           "detail": "+15105550119 is verified, but the phone system was not updated. Send the same request again."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
     listMessagingEnablements: {
         parameters: {
             query?: {
@@ -14150,6 +16783,49 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    updatePhoneNumber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "phone-numbers",
+                 *         "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
+                 *         "attributes": {
+                 *           "notes": "Main line and 911"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The number, with its note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -15108,6 +17784,7 @@ export interface operations {
                      *             "newBillingNumber": null,
                      *             "serviceStreetNumber": "12",
                      *             "serviceStreetName": "Market Street",
+                     *             "serviceStreet2": null,
                      *             "serviceCity": "Dover",
                      *             "serviceState": "DE",
                      *             "serviceZip": "19901",
@@ -15313,6 +17990,7 @@ export interface operations {
                      *           "newBillingNumber": null,
                      *           "serviceStreetNumber": "12",
                      *           "serviceStreetName": "Market Street",
+                     *           "serviceStreet2": null,
                      *           "serviceCity": "Dover",
                      *           "serviceState": "DE",
                      *           "serviceZip": "19901",
@@ -16575,7 +19253,10 @@ export interface operations {
                      *             "label": "Missed calls",
                      *             "icon": "call_missed"
                      *           },
-                     *           "source": "customer"
+                     *           "source": "customer",
+                     *           "roles": [
+                     *             "Office Manager"
+                     *           ]
                      *         }
                      *       }
                      *     }
@@ -16700,6 +19381,196 @@ export interface operations {
             path: {
                 /** @description The customer's id. A customer that is not on your account is a 404. */
                 customer: components["parameters"]["CustomerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page is cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The customer has no phone system (`title: No phone system`), or another change of the page is running (`title: Change in progress`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            502: components["responses"]["AppPagePhoneSystemFailed"];
+            503: components["responses"]["AppPageUnavailable"];
+        };
+    };
+    getCustomerRoleAppPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's id. A customer that is not on your account is a 404. */
+                customer: components["parameters"]["CustomerId"];
+                /**
+                 * @description A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+                 *     (`Office%20Manager`). Any other value is a 404.
+                 */
+                role: components["parameters"]["AppPageRole"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "app-pages",
+                     *         "id": "0198c4a1-9203-74c5-a6d7-819203142536:Office Manager",
+                     *         "attributes": {
+                     *           "page": {
+                     *             "url": "https://app.example.com/managers",
+                     *             "label": "Clinic overview",
+                     *             "icon": "dashboard"
+                     *           },
+                     *           "complete": true,
+                     *           "effective": {
+                     *             "url": "https://app.example.com/managers",
+                     *             "label": "Clinic overview",
+                     *             "icon": "dashboard"
+                     *           },
+                     *           "source": "role"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["AppPageDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The customer has no phone system (`title: No phone system`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["AppPageUnavailable"];
+        };
+    };
+    setCustomerRoleAppPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's id. A customer that is not on your account is a 404. */
+                customer: components["parameters"]["CustomerId"];
+                /**
+                 * @description A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+                 *     (`Office%20Manager`). Any other value is a 404.
+                 */
+                role: components["parameters"]["AppPageRole"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "url": "https://app.example.com/managers",
+                 *       "label": "Clinic overview",
+                 *       "icon": "dashboard"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AppPageSetRequest"];
+            };
+        };
+        responses: {
+            /** @description The page was set. The answer is what was written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "app-pages",
+                     *         "id": "0198c4a1-9203-74c5-a6d7-819203142536:Office Manager",
+                     *         "attributes": {
+                     *           "page": {
+                     *             "url": "https://app.example.com/managers",
+                     *             "label": "Clinic overview",
+                     *             "icon": "dashboard"
+                     *           },
+                     *           "complete": true,
+                     *           "effective": {
+                     *             "url": "https://app.example.com/managers",
+                     *             "label": "Clinic overview",
+                     *             "icon": "dashboard"
+                     *           },
+                     *           "source": "role"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["AppPageDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The customer has no phone system (`title: No phone system`), or another change of the page is running (`title: Change in progress`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /** @description A member was refused. `source.pointer` names it. Nothing was written. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            502: components["responses"]["AppPagePhoneSystemFailed"];
+            503: components["responses"]["AppPageUnavailable"];
+        };
+    };
+    clearCustomerRoleAppPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The customer's id. A customer that is not on your account is a 404. */
+                customer: components["parameters"]["CustomerId"];
+                /**
+                 * @description A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+                 *     (`Office%20Manager`). Any other value is a 404.
+                 */
+                role: components["parameters"]["AppPageRole"];
             };
             cookie?: never;
         };
