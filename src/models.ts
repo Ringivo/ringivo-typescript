@@ -2798,7 +2798,8 @@ export function pbxNumberPageFromDocument(document: RawJson): PageParts<PbxNumbe
  * `codeExpiresAt`, `attemptsLeft`) are `null` when no code is open. The
  * phone-system members say whether the number is in the caller ID list of
  * the customer's phone system: `phoneSystemListState` is `pending`,
- * `provisioning`, `active` or `failed`, and `null` when no list entry is owed.
+ * `provisioning`, `active` or `failed`, and `null` when no list entry is owed
+ * (and for every caller ID while the phone-system list step is not live).
  * `inUse` and `subscriberCount` are `null` when the users of the phone system
  * could not be read.
  */

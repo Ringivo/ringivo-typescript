@@ -937,7 +937,7 @@ await client.verifiedCallerIds.sendCode(callerId.id, { codeMethod: "call" });
 
 const verified = await client.verifiedCallerIds.verify(callerId.id, { code: "407193" });
 verified.state; // "verified"
-verified.phoneSystemListState; // "pending", then "active"
+verified.phoneSystemListState; // null until the phone-system list step is live; then "pending", then "active"
 ```
 
 **Add.** `create()` adds the number `unverified` and sends nothing. The number

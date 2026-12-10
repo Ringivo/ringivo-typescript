@@ -346,9 +346,10 @@ export class VerifiedCallerIds {
 
   /**
    * Enter the code (step 3). A correct code answers the caller ID
-   * `verified`; the phone system then adds the number to its caller ID list
-   * (`phoneSystemListState`), and the customer's SIP trunks can send it in
-   * less than 2 minutes.
+   * `verified`, and the customer's SIP trunks can send it in less than 2
+   * minutes. The phone system's caller ID list is a step that is not live
+   * yet: until it is, `phoneSystemListState` stays `null`. When it is live,
+   * the phone system adds the number to that list (`phoneSystemListState`).
    *
    * A wrong code is an `UnprocessableEntityError` `verification_code_wrong`
    * (`errors[0].meta.attemptsLeft`; after 5 the code is closed). No open
