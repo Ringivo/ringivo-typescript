@@ -15352,7 +15352,7 @@ export interface operations {
                      *         {
                      *           "status": "409",
                      *           "code": "caller_id_exists",
-                     *           "title": "Caller ID already added",
+                     *           "title": "Caller ID exists",
                      *           "detail": "+15105550119 is already a caller ID of this customer.",
                      *           "meta": {
                      *             "verifiedCallerId": "9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731"
@@ -15702,7 +15702,7 @@ export interface operations {
                      *         {
                      *           "status": "409",
                      *           "code": "caller_id_already_verified",
-                     *           "title": "Already verified",
+                     *           "title": "Caller ID already verified",
                      *           "detail": "+14155550142 is verified. It needs no new code."
                      *         }
                      *       ]

@@ -466,8 +466,8 @@ tags:
       A `failed` state does not stop the SIP trunks. They do not use this list.
 
       **911.** A verified caller ID is in the list of emergency caller IDs of the phone system only
-      while its number has an active E911 registration (the Emergency addresses API), as any number
-      is. The console never sets one as an emergency caller ID, and nothing in this API sets an
+      while its number has an active E911 registration (made on the Emergency addresses page of the
+      portal), as any number is. The console never sets one as an emergency caller ID, and nothing in this API sets an
       emergency caller ID. Set an emergency caller ID for each
       user and on each SIP trunk: a 911 call of a trunk with neither an emergency caller ID nor a
       default caller ID shows the number that the trunk's phone system sent, which can be a verified
@@ -5326,7 +5326,7 @@ paths:
                 errors:
                   - status: '409'
                     code: caller_id_exists
-                    title: Caller ID already added
+                    title: Caller ID exists
                     detail: +15105550119 is already a caller ID of this customer.
                     meta:
                       verifiedCallerId: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
@@ -5683,7 +5683,7 @@ paths:
                 errors:
                   - status: '409'
                     code: caller_id_already_verified
-                    title: Already verified
+                    title: Caller ID already verified
                     detail: +14155550142 is verified. It needs no new code.
         '422':
           description: |
