@@ -976,6 +976,14 @@ export interface CallRecord {
   readonly releaseCode: string | null;
   readonly releaseText: string | null;
   /**
+   * The `key` of the voicemail this call left: pass it to
+   * `pbx.voicemails.get(toSubscriberId, voicemailKey)`. Null unless the call
+   * ended at the voicemail recorder of a mailbox in this record's domain.
+   * It is a pointer, not a proof: a caller can hang up before the tone, and
+   * then the read answers 404 `voicemail_not_found`.
+   */
+  readonly voicemailKey: string | null;
+  /**
    * @deprecated Read `recordingStatus`. True exactly when `recordingStatus`
    * is `available`, so it cannot tell "on its way" from "never recorded" from
    * "lost". The API still serves it until a later, announced release.
@@ -1206,6 +1214,13 @@ export interface Voicemail {
   /** On a copy that a forward made: the mailbox it came from. Null on the message the call left. */
   readonly forwardedFrom: string | null;
   /**
+   * The id of the call record of the call that left the message
+   * (`pbx.callRecords.get()`). On a forwarded copy, the call that left the
+   * original. Null when we hold no record of that call: a message older than
+   * our call records, or a call whose record has not arrived yet.
+   */
+  readonly callRecordId: string | null;
+  /**
    * `available`, `failed` or `none`. A `none` can become `available` about a
    * minute after the message was left.
    */
@@ -1214,9 +1229,9 @@ export interface Voicemail {
   readonly contentType: string | null;
   readonly contentUrl: string | null;
   /**
-   * The transcript turns, `get()` only: today one turn with the whole text,
-   * `Speaker 1` on channel 0, and an empty array unless `transcriptStatus` is
-   * `available`. Null on a `list()` item.
+   * The transcript turns, `get()` only: speaker turns, each with its speaker
+   * and channel. An empty array unless `transcriptStatus` is `available`.
+   * Null on a `list()` item.
    */
   readonly segments: readonly TranscriptSegment[] | null;
   readonly raw: RawJson;
@@ -1401,6 +1416,7 @@ export function callRecordFromResource(resource: RawJson): CallRecord {
     talkSeconds: integer(attributes, "talkSeconds"),
     releaseCode: text(attributes, "releaseCode"),
     releaseText: text(attributes, "releaseText"),
+    voicemailKey: text(attributes, "voicemailKey"),
     hasRecording: boolean(attributes, "hasRecording"),
     recordingStatus: text(attributes, "recordingStatus"),
     transcriptStatus: text(attributes, "transcriptStatus"),
@@ -1564,6 +1580,7 @@ export function voicemailFromResource(resource: RawJson): Voicemail {
     recordedAt: instant(attributes["recordedAt"]),
     durationSeconds: integer(attributes, "durationSeconds"),
     forwardedFrom: text(attributes, "forwardedFrom"),
+    callRecordId: text(attributes, "callRecordId"),
     transcriptStatus: text(attributes, "transcriptStatus"),
     contentType: text(attributes, "contentType"),
     contentUrl: text(attributes, "contentUrl"),

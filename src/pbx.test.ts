@@ -464,6 +464,22 @@ describe("callRecords.get", () => {
     expect(Object.isFrozen(record)).toBe(true);
   });
 
+  it("reads the key of the voicemail the call left, and null when the record names none", async () => {
+    const voicemailKey = "vm-20260912140004000001-6cc082866aafdc5dee7a480c2d339c76";
+    server.use(http.get(CALL_RECORD_URL, () => HttpResponse.json({ data: callRecordResource({ voicemailKey }) })));
+    const named = await client().pbx.callRecords.get(CALL_RECORD_ID);
+
+    server.use(http.get(CALL_RECORD_URL, () => HttpResponse.json({ data: callRecordResource({ voicemailKey: null }) })));
+    const unnamed = await client().pbx.callRecords.get(CALL_RECORD_ID);
+
+    server.use(http.get(CALL_RECORD_URL, () => HttpResponse.json({ data: callRecordResource() })));
+    const absent = await client().pbx.callRecords.get(CALL_RECORD_ID);
+
+    expect(named.voicemailKey).toBe(voicemailKey);
+    expect(unnamed.voicemailKey).toBeNull();
+    expect(absent.voicemailKey).toBeNull();
+  });
+
   it("reads every extended member when the server sent them", async () => {
     server.use(
       http.get(CALL_RECORD_URL, () =>

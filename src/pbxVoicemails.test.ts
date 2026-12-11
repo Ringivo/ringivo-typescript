@@ -226,6 +226,22 @@ describe("voicemails.get", () => {
     expect(voicemail.segments).toEqual([]);
   });
 
+  it("reads the call record that left the message, and null when the API names none", async () => {
+    const callRecordId = "0b0e5a4e-6f5c-5a1e-9d3c-2f4a8b1c7d90";
+    server.use(http.get(VOICEMAIL_URL, () => HttpResponse.json(read({ callRecordId }))));
+    const named = await client().pbx.voicemails.get(SUBSCRIBER_ID, KEY);
+
+    server.use(http.get(VOICEMAIL_URL, () => HttpResponse.json(read({ callRecordId: null }))));
+    const unnamed = await client().pbx.voicemails.get(SUBSCRIBER_ID, KEY);
+
+    server.use(http.get(VOICEMAIL_URL, () => HttpResponse.json(read())));
+    const absent = await client().pbx.voicemails.get(SUBSCRIBER_ID, KEY);
+
+    expect(named.callRecordId).toBe(callRecordId);
+    expect(unnamed.callRecordId).toBeNull();
+    expect(absent.callRecordId).toBeNull();
+  });
+
   it("reads a forwarded copy's source mailbox, and a caller that is not a number as null", async () => {
     server.use(http.get(VOICEMAIL_URL, () => HttpResponse.json(read({ forwardedFrom: "102", fromNumber: null }))));
 

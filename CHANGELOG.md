@@ -2,6 +2,11 @@
 
 ## Unreleased — Added
 
+- **A call and its voicemail point at each other.** `CallRecord.voicemailKey`
+  is the `key` of the voicemail the call left (`null` when it left none, or
+  the API does not send it). `Voicemail.callRecordId` is the id of the call
+  record of the call that left the message (`null` when we hold none). Also
+  the `Voicemail.segments` comment no longer says the transcript is one turn.
 - **Save and delete a voicemail.** `pbx.voicemails.save(subscriberId, key)`
   saves a `new` message or restores a `deleted` one, and resolves to the
   `Voicemail` as the mailbox shows it after the move (no link, no turns).
