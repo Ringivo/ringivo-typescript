@@ -32,8 +32,8 @@
   911 and 933 calls: `getEmergencyRoute()` (`null` when you have none),
   `setEmergencyRoute({ entries, callerFormat })` and `deleteEmergencyRoute()`.
   Needs `outbound-routes:read` / `outbound-routes:write`. A route entry is a
-  trunk id or the API's name for your provider's own termination; this
-  package names no value of its own for it.
+  trunk id or `"platform"`, your provider's own termination (in the emergency
+  route, its emergency carrier); `check()` gives that entry `kind: "platform"`.
 - **The app page of one role of a customer.**
   `customers.setRoleAppPage(customerId, role, { url, label, icon? })`,
   `getRoleAppPage()` and `clearRoleAppPage()`: a page for every user of one

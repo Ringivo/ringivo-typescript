@@ -11,16 +11,16 @@
  * A call takes the route with the LONGEST prefix of the number that has an
  * entry the platform can use, then the default route (the empty prefix), and
  * tries that route's 1 to 4 entries in order. An entry is the id of one of
- * your outbound BYOT trunks, or the API's name for your provider's own
- * termination, spelled as your provider's API reference spells it. With no
- * route, a call goes to your provider's own termination. `911`, `933` and the
- * N11 codes never take a route: they take the emergency route.
+ * your outbound BYOT trunks, or `"platform"`: your provider's own
+ * termination. With no route, a call goes to your provider's own
+ * termination. `911`, `933` and the N11 codes never take a route: they take
+ * the emergency route.
  *
  * -- THE EMERGENCY ROUTE ----------------------------------------------------
  * `getEmergencyRoute()`, `setEmergencyRoute()` and `deleteEmergencyRoute()`
  * read, set and remove the one route of your 911 and 933 calls: up to 4
- * entries, each an ACTIVE outbound trunk of yours or your provider's own
- * emergency carrier, by the API's name for it. With none, those calls go to
+ * entries, each an ACTIVE outbound trunk of yours or `"platform"`: your
+ * provider's own emergency carrier. With none, those calls go to
  * your provider's emergency carrier. A trunk the emergency route names can
  * be neither deleted nor made inactive.
  *
@@ -83,7 +83,7 @@ export interface OutboundRouteSettings {
   prefix: string;
   /**
    * 1 to 4 entries, tried in order, none twice: the id of one of your
-   * outbound trunks, or the API's name for your provider's own termination.
+   * outbound trunks, or `"platform"` for your provider's own termination.
    */
   entries: string[];
   /**
@@ -112,7 +112,7 @@ export interface UpdateOutboundRouteOptions {
 export interface SetEmergencyRouteOptions {
   /**
    * 1 to 4 entries, tried in order, none twice: the id of one of your ACTIVE
-   * outbound trunks, or the API's name for your provider's own emergency
+   * outbound trunks, or `"platform"` for your provider's own emergency
    * carrier.
    */
   entries: string[];

@@ -1018,17 +1018,17 @@ cannot be deleted (`ConflictError` `byot_trunk_in_route`, with
 
 An **outbound route** sends the calls to numbers that start with a prefix to
 1 to 4 entries, tried in order. An entry is the id of one of your outbound
-trunks, or the API's name for your provider's own termination (your
-provider's API reference spells it). A call takes the route with the longest
-prefix of the number, then the default route (the empty prefix). With no
-route, a call goes to your provider's own termination.
+trunks, or `"platform"`: your provider's own termination. A call takes the
+route with the longest prefix of the number, then the default route (the
+empty prefix). With no route, a call goes to your provider's own termination.
 
 ```ts
-await client.outboundRoutes.create({ prefix: "1629", entries: [trunk.id] });
+await client.outboundRoutes.create({ prefix: "1629", entries: [trunk.id, "platform"] });
 
 const check = await client.outboundRoutes.check("+16292589668");
 check.prefix; // "1629"
-check.entries; // [{ kind: "trunk", trunkId: trunk.id, name: "Example carrier", active: true }]
+check.entries; // [{ kind: "trunk", trunkId: trunk.id, name: "Example carrier", active: true },
+//                  { kind: "platform", trunkId: null, name: "Platform termination", active: true }]
 
 // Keep every prefix route in step with your own system, in one request:
 const result = await client.outboundRoutes.replace([
@@ -1047,9 +1047,9 @@ such as `/data/3/attributes/prefix`) changes nothing. `911`, `933` and the N11
 codes never take a route.
 
 The **emergency route** says where your 911 and 933 calls go: up to 4
-entries, tried in order, each an ACTIVE outbound trunk of yours or your
-provider's own emergency carrier, by the API's name for it.
-`getEmergencyRoute()` answers `null` when you have none; your 911 and 933
+entries, tried in order, each an ACTIVE outbound trunk of yours or
+`"platform"`: your provider's own emergency carrier, used only when you list
+it. `getEmergencyRoute()` answers `null` when you have none; your 911 and 933
 calls then go to your provider's emergency carrier. `setEmergencyRoute()`
 sets the whole route, and `deleteEmergencyRoute()` removes it.
 

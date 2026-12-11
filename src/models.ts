@@ -3036,8 +3036,8 @@ export function byotTrunkPageFromDocument(document: RawJson): PageParts<ByotTrun
  * `entries` in order. The route with an EMPTY `prefix` is the default
  * route, for every number no longer prefix matches.
  *
- * Each entry is the id of one of your outbound BYOT trunks, or the API's
- * name for your provider's own termination.
+ * Each entry is the id of one of your outbound BYOT trunks, or `"platform"`
+ * for your provider's own termination.
  */
 export interface OutboundRoute {
   readonly id: string;
@@ -3092,8 +3092,8 @@ export function outboundRouteReplaceResultFromDocument(document: RawJson): Outbo
 /** One entry of the route a number takes, as `outboundRoutes.check()` reads it. */
 export interface OutboundRouteCheckEntry {
   /**
-   * `trunk` for one of your outbound BYOT trunks; any other value is the
-   * API's name for your provider's own termination.
+   * `trunk` for one of your outbound BYOT trunks, or `platform` for your
+   * provider's own termination.
    */
   readonly kind: string | null;
   /** The trunk's id, for a `trunk` entry; `null` otherwise. */
@@ -3141,7 +3141,7 @@ export function outboundRouteCheckFromResource(resource: RawJson): OutboundRoute
 
 /**
  * Where your 911 and 933 calls go: up to 4 entries, tried in order. Each is
- * the id of one of your active outbound BYOT trunks, or the API's name for
+ * the id of one of your active outbound BYOT trunks, or `"platform"` for
  * your provider's own emergency carrier. `callerFormat` is how a trunk entry
  * sends the caller: `e164` (`+16295550100`) or `digits` (`16295550100`).
  */
