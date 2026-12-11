@@ -128,7 +128,7 @@ describe("verifiedCallerIds", () => {
               {
                 status: "409",
                 code: "caller_id_exists",
-                title: "Caller ID already added",
+                title: "Caller ID exists",
                 meta: { verifiedCallerId: CALLER_ID },
               },
             ],
@@ -292,7 +292,7 @@ describe("verifiedCallerIds.sendCode", () => {
       http.post(`${ITEM_URL}/send-code`, async ({ request }) => {
         await calls.record(request);
         return HttpResponse.json(
-          { errors: [{ status: "409", code: "caller_id_already_verified", title: "Already verified" }] },
+          { errors: [{ status: "409", code: "caller_id_already_verified", title: "Caller ID already verified" }] },
           { status: 409 },
         );
       }),

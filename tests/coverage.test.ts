@@ -218,9 +218,18 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   downloadRecording: { reason: "SIGNED", note: "pbx.callRecords.downloadRecording() follows the recording's link" },
 };
 
+// THE TWO FILES ARE READ AND PARSED ONCE, AT MODULE SCOPE, when Vitest collects this file. A parse of
+// the whole spec (about 19,000 lines of YAML) inside a test body ran against Vitest's 5 s test limit
+// and timed out under CPU load (review r1 of PR #185, S1); module scope has no per-test limit, and no
+// test pays for the parse. A file that cannot be read or parsed fails the collection of this file.
+const SCHEMA_SOURCE = readFileSync(fileURLToPath(new URL("../src/_generated/schema.d.ts", import.meta.url)), "utf8");
+const SPEC = parse(readFileSync(fileURLToPath(new URL("../spec/openapi.yaml", import.meta.url)), "utf8")) as {
+  paths: Record<string, Record<string, { operationId?: string; security?: Record<string, unknown>[] }>>;
+};
+
 /** The operationIds of the generated `paths` interface — the vendored spec's operations, webhooks excluded. */
 function specOperations(): string[] {
-  const schema = readFileSync(fileURLToPath(new URL("../src/_generated/schema.d.ts", import.meta.url)), "utf8");
+  const schema = SCHEMA_SOURCE;
   const start = schema.indexOf("export interface paths {");
   const end = schema.indexOf("\nexport ", start + 1);
   expect(start).toBeGreaterThanOrEqual(0);
@@ -230,9 +239,7 @@ function specOperations(): string[] {
 
 /** operationId → the `security` the vendored spec declares for it (`undefined` = none, public). */
 function specSecurity(): Map<string, readonly Record<string, unknown>[] | undefined> {
-  const spec = parse(readFileSync(fileURLToPath(new URL("../spec/openapi.yaml", import.meta.url)), "utf8")) as {
-    paths: Record<string, Record<string, { operationId?: string; security?: Record<string, unknown>[] }>>;
-  };
+  const spec = SPEC;
   const found = new Map<string, readonly Record<string, unknown>[] | undefined>();
   for (const item of Object.values(spec.paths)) {
     for (const [method, operation] of Object.entries(item)) {
