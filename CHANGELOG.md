@@ -2,6 +2,19 @@
 
 ## Unreleased — Added
 
+- **A call and its voicemail point at each other.** `CallRecord.voicemailKey`
+  is the `key` of the voicemail the call left (`null` when it left none, or
+  the API does not send it). `Voicemail.callRecordId` is the id of the call
+  record of the call that left the message (`null` when we hold none). Also
+  the `Voicemail.segments` comment no longer says the transcript is one turn.
+- **Save and delete a voicemail.** `pbx.voicemails.save(subscriberId, key)`
+  saves a `new` message or restores a `deleted` one, and resolves to the
+  `Voicemail` as the mailbox shows it after the move (no link, no turns).
+  `pbx.voicemails.delete(subscriberId, key)` moves it to the trash; the phone
+  system removes it one or two nights later. Both are safe to send again, so
+  the client resends them like a read, also after the 503
+  `voicemail_source_unavailable` the API answers when the mailbox does not show
+  the move. Need `pbx-voicemails:write`.
 - **Voicemail: `client.pbx.voicemails`.** `list(subscriberId, { state? })`
   reads one subscriber's mailbox, newest first, as a `VoicemailList`: not
   paged, with `truncated` `true` when a state held more than 200 messages.

@@ -218,6 +218,8 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   downloadRecording: { reason: "SIGNED", note: "pbx.callRecords.downloadRecording() follows the recording's link" },
   listVoicemails: "pbx.voicemails.list",
   getVoicemail: "pbx.voicemails.get",
+  saveVoicemail: "pbx.voicemails.save",
+  deleteVoicemail: "pbx.voicemails.delete",
   downloadVoicemail: { reason: "SIGNED", note: "pbx.voicemails.download() follows the voicemail's link" },
 };
 

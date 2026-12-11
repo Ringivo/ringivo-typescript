@@ -44,9 +44,11 @@
  * `client.pbx.voicemails` is the fourth collection. A voicemail lives under
  * its subscriber, so each call names the subscriber, and the API keeps no
  * copy: every read asks the phone system, which can answer 503
- * `voicemail_source_unavailable`. It needs its own scope,
- * `pbx-voicemails:read`. The two reads are spec-typed like the others; the
- * audio is a signed link, followed without the bearer token.
+ * `voicemail_source_unavailable`. It needs its own scopes:
+ * `pbx-voicemails:read`, and `pbx-voicemails:write` for its two moves,
+ * `save()` (or restore from the trash) and `delete()` (to the trash). The
+ * reads and the moves are spec-typed like the others; the audio is a signed
+ * link, followed without the bearer token.
  *
  * -- THE WIRE IS camelCase HERE --------------------------------------------
  * `/v1/pbx/` attributes and filters are spelled `startedAfter`,
@@ -548,6 +550,14 @@ export class CallRecords {
   }
 }
 
+/** The two path members of one voicemail, each refused by its own name when empty. */
+function voicemailPath(subscriberId: string, key: string): { subscriber: string; key: string } {
+  return {
+    subscriber: idParam(subscriberId, "a pbx subscriber id is required"),
+    key: idParam(key, "a voicemail key is required"),
+  };
+}
+
 /** The two path members of one transcript, each refused by its own name when empty. */
 function transcriptPath(
   callRecordId: string,
@@ -872,8 +882,10 @@ export interface ListVoicemailsOptions {
  * (ADR-0001: 2 more times, waiting a `Retry-After` of 60 s or less); the last
  * refusal is thrown as an `InternalServerError` with `retryAfter`.
  *
- * Needs `pbx-voicemails:read`, which a credential for one customer can hold.
- * The download itself needs no scope: the link is the authorization.
+ * Needs `pbx-voicemails:read` to read, and `pbx-voicemails:write` (which
+ * includes the read) for `save()` and `delete()`. A credential for one customer
+ * can hold either. The download itself needs no scope: the link is the
+ * authorization.
  */
 export class PbxVoicemails {
   constructor(private readonly client: Ringivo) {}
@@ -924,15 +936,67 @@ export class PbxVoicemails {
   async get(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<Voicemail> {
     const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}"].GET({
       ...callOptions(this.client, requestOptions),
-      params: {
-        path: {
-          subscriber: idParam(subscriberId, "a pbx subscriber id is required"),
-          key: idParam(key, "a voicemail key is required"),
-        },
-      },
+      params: { path: voicemailPath(subscriberId, key) },
     });
 
     return voicemailFromResource(dataObject(data));
+  }
+
+  /**
+   * Save one voicemail, or restore a deleted one.
+   *
+   * Moves the message to the saved folder, as the phone's own save does: a
+   * `new` message becomes `saved`, and a `deleted` one (in the trash) is
+   * restored and becomes `saved`. No body is sent.
+   *
+   * **The answer is what the mailbox shows after the change.** The API moves
+   * the message, reads the mailbox again, and answers the voicemail in the
+   * shape of a `list()` item: `contentUrl` and `segments` are null (read it
+   * with `get()` for those). **Safe to send again**: a message that is
+   * already saved answers at once and changes nothing, so this POST is resent
+   * like a read (ADR-0001 decision 1) after no answer, a 429 or a 5xx — among
+   * them the 503 `voicemail_source_unavailable` the API answers when the
+   * mailbox still shows the message where it was.
+   *
+   * A 404 says which nothing: `code === "voicemail_not_found"` when the
+   * mailbox holds no voicemail with that key now (a message the phone system
+   * already removed from the trash cannot be restored), `not_found` when no
+   * subscriber of yours has that id.
+   *
+   * Needs `pbx-voicemails:write`.
+   */
+  async save(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<Voicemail> {
+    const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}/save"].POST({
+      // Resendable: the API says a repeated save changes nothing.
+      ...callOptions(this.client, requestOptions, true),
+      params: { path: voicemailPath(subscriberId, key) },
+    });
+
+    return voicemailFromResource(dataObject(data));
+  }
+
+  /**
+   * Delete one voicemail: move it to the trash.
+   *
+   * As the phone's own delete does: its `state` becomes `deleted`, and
+   * `list(id, { state: "deleted" })` shows it. The phone system removes it one
+   * or two nights later; until then, `save()` restores it. This never removes
+   * a message at once.
+   *
+   * Resolves once the mailbox shows the message deleted (204). **Safe to send
+   * again**: a message that is already deleted answers 204 at once. A DELETE
+   * is resent by the client like a read, also after the 503
+   * `voicemail_source_unavailable` the API answers when the mailbox still
+   * shows the message where it was. A 404 `voicemail_not_found` means the
+   * phone system already removed it from the trash.
+   *
+   * Needs `pbx-voicemails:write`.
+   */
+  async delete(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<void> {
+    await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}"].DELETE({
+      ...callOptions(this.client, requestOptions),
+      params: { path: voicemailPath(subscriberId, key) },
+    });
   }
 
   /**
@@ -970,7 +1034,7 @@ export class Pbx {
   /** The SIP registrations their phones have made. */
   readonly devices: PbxDevices;
 
-  /** One subscriber's mailbox: list, read, and download the audio. */
+  /** One subscriber's mailbox: list, read, save, delete, and download the audio. */
   readonly voicemails: PbxVoicemails;
 
   constructor(client: Ringivo) {
