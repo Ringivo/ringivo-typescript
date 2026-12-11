@@ -240,6 +240,14 @@ const CALLS: Array<[string, Call, string]> = [
     "a pbx subscriber id is required",
   ],
   ["pbx.voicemails.get (key)", (r, id) => r.pbx.voicemails.get(ID, id), "a voicemail key is required"],
+  ["pbx.voicemails.save (subscriber)", (r, id) => r.pbx.voicemails.save(id, "vm-1"), "a pbx subscriber id is required"],
+  ["pbx.voicemails.save (key)", (r, id) => r.pbx.voicemails.save(ID, id), "a voicemail key is required"],
+  [
+    "pbx.voicemails.delete (subscriber)",
+    (r, id) => r.pbx.voicemails.delete(id, "vm-1"),
+    "a pbx subscriber id is required",
+  ],
+  ["pbx.voicemails.delete (key)", (r, id) => r.pbx.voicemails.delete(ID, id), "a voicemail key is required"],
 ];
 
 describe.each(CALLS)("%s", (_name, call, refusal) => {

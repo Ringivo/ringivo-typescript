@@ -298,7 +298,7 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx.voicemails))
         .filter((name) => name !== "constructor")
         .sort(),
-    ).toEqual(["download", "get", "list"]);
+    ).toEqual(["delete", "download", "get", "list", "save"]);
   });
 
   it("exposes the whole customers surface", async () => {

@@ -1328,7 +1328,30 @@ entry. `download()` follows the link with **no `Authorization` header**, as
 `code === "voicemail_not_found"` means the mailbox holds no voicemail with that
 key now.
 
-Needs `pbx-voicemails:read`, which a credential for one customer can hold.
+#### Saving and deleting a voicemail
+
+```ts
+const saved = await client.pbx.voicemails.save(subscriber.id, key); // new or deleted -> saved
+await client.pbx.voicemails.delete(subscriber.id, key); // -> deleted (the trash)
+```
+
+`save()` moves a message to the saved folder, as the phone's own save does,
+and restores a `deleted` one from the trash. `delete()` moves it to the trash:
+its `state` becomes `deleted`, and the phone system removes it one or two
+nights later. Until then, `save()` restores it. Nothing is removed at once.
+
+The API moves the message, then reads the mailbox again, and answers what the
+mailbox shows: `save()` resolves to the `Voicemail` (as a list item: no link,
+no turns) and `delete()` to nothing (204). When the mailbox still shows the
+message where it was, or the phone system did not answer, the API answers
+**503** `voicemail_source_unavailable` with a `Retry-After`. Both are safe to
+send again, so the client resends them by itself, as it does a read. A 404
+`voicemail_not_found` on a restore means the phone system has already removed
+the message from the trash.
+
+Reading needs `pbx-voicemails:read`; saving and deleting need
+`pbx-voicemails:write`, which includes the read. A credential for one customer
+can hold either.
 
 ### Who is on the phone system, and what is registered
 
@@ -1944,6 +1967,8 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.pbx.callRecords.requestTranscript(callRecordId, recordingId)` | `pbx-call-records:read` + `pbx-transcripts:write` | Ask for one capture's transcript. Resolves to the `pending` (202) or `ready` (200) `Transcript`. Safe to repeat. |
 | `client.pbx.voicemails.list(subscriberId, { state? })` | `pbx-voicemails:read` | One mailbox as a `VoicemailList`: `data` newest first, NOT paged, and `truncated`. `state` is one word, a comma list or an array (`new`, `saved`, `deleted`). Items have no link and no turns. |
 | `client.pbx.voicemails.get(subscriberId, key)` | `pbx-voicemails:read` | One `Voicemail`, with `contentUrl` (five minutes) and `segments`. A `NotFoundError` with `code` `voicemail_not_found` when the mailbox no longer holds it. |
+| `client.pbx.voicemails.save(subscriberId, key)` | `pbx-voicemails:write` | Save a `new` voicemail, or restore a `deleted` one. Resolves to the `Voicemail` as the mailbox shows it after the move (no link, no turns). Safe to send again; resent like a read. |
+| `client.pbx.voicemails.delete(subscriberId, key)` | `pbx-voicemails:write` | Move the voicemail to the trash (`deleted`); `save()` restores it until the phone system removes it one or two nights later. Resolves on the 204. Safe to send again. |
 | `client.pbx.voicemails.download(voicemail)` | — (the link is signed) | The `audio/wav` bytes behind a `get()` answer's `contentUrl`, as a `Uint8Array`, fetched with no `Authorization` header. A voicemail with no link is refused before anything is sent. |
 | `client.pbx.subscribers.list({ customer?, user?, search?, kind?, hasDevices?, after?, before?, pageSize? })` | `pbx-users:read` | A `PagePromise`: one `PbxSubscriberPage` (`data`, `nextCursor`), or every item with `for await`. `user` is the exact extension; `search` is the directory box; `kind` is one word, a comma list or an array; `hasDevices` narrows to subscribers with (or without) a device. |
 | `client.pbx.subscribers.get(subscriberId)` | `pbx-users:read` | One `PbxSubscriber`. Its `createdAt`/`updatedAt` are strings, not `Date`s. |

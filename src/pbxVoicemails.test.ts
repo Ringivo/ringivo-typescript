@@ -353,3 +353,123 @@ describe("voicemails.download", () => {
     expect(error).toBeInstanceOf(NotFoundError);
   });
 });
+
+describe("voicemails.save", () => {
+  it("posts no body to the save URL and reads the saved voicemail", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${VOICEMAIL_URL}/save`, async ({ request }) => {
+        await calls.record(request);
+        // The `saveVoicemail` example: a list item, saved, with no link and no turns.
+        return HttpResponse.json({ data: listItem({ state: "saved" }) });
+      }),
+    );
+
+    const voicemail = await client().pbx.voicemails.save(SUBSCRIBER_ID, KEY);
+
+    expect(calls.count).toBe(1);
+    expect(calls.last.body).toBe("");
+    expect(calls.last.request.headers.get("authorization")).toBe("Bearer tok");
+    expect(voicemail.key).toBe(KEY);
+    expect(voicemail.state).toBe("saved");
+    expect(voicemail.contentUrl).toBeNull();
+    expect(voicemail.segments).toBeNull();
+  });
+
+  it("is sent again after a 503, as the API asks, and answers the saved voicemail", async () => {
+    const calls = new Calls();
+    const answers = [
+      () => refusal(503, "voicemail_source_unavailable", { "Retry-After": "0" }),
+      () => HttpResponse.json({ data: listItem({ state: "saved" }) }),
+    ];
+    server.use(
+      http.post(`${VOICEMAIL_URL}/save`, async ({ request }) => {
+        await calls.record(request);
+        return answers.shift()!();
+      }),
+    );
+
+    const voicemail = await client().pbx.voicemails.save(SUBSCRIBER_ID, KEY);
+
+    expect(voicemail.state).toBe("saved");
+    expect(calls.count).toBe(2);
+  });
+
+  it("throws the last 503 with its Retry-After when no retry is left", async () => {
+    server.use(
+      http.post(`${VOICEMAIL_URL}/save`, () => refusal(503, "voicemail_source_unavailable", { "Retry-After": "5" })),
+    );
+
+    const error = await client()
+      .pbx.voicemails.save(SUBSCRIBER_ID, KEY, { maxRetries: 0 })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(InternalServerError);
+    expect((error as InternalServerError).code).toBe("voicemail_source_unavailable");
+    expect((error as InternalServerError).retryAfter).toBe(5);
+  });
+
+  it("throws a message the phone system already removed as a 404 voicemail_not_found, sent once", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${VOICEMAIL_URL}/save`, async ({ request }) => {
+        await calls.record(request);
+        return refusal(404, "voicemail_not_found");
+      }),
+    );
+
+    const error = await client().pbx.voicemails.save(SUBSCRIBER_ID, KEY).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect((error as NotFoundError).code).toBe("voicemail_not_found");
+    expect(calls.count).toBe(1);
+  });
+});
+
+describe("voicemails.delete", () => {
+  it("sends a DELETE to the voicemail and resolves on the 204", async () => {
+    const calls = new Calls();
+    server.use(
+      http.delete(VOICEMAIL_URL, async ({ request }) => {
+        await calls.record(request);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    await expect(client().pbx.voicemails.delete(SUBSCRIBER_ID, KEY)).resolves.toBeUndefined();
+    expect(calls.count).toBe(1);
+    expect(calls.last.request.headers.get("authorization")).toBe("Bearer tok");
+  });
+
+  it("is sent again after a 503, and resolves on the 204 that follows", async () => {
+    const calls = new Calls();
+    const answers = [
+      () => refusal(503, "voicemail_source_unavailable", { "Retry-After": "0" }),
+      () => new HttpResponse(null, { status: 204 }),
+    ];
+    server.use(
+      http.delete(VOICEMAIL_URL, async ({ request }) => {
+        await calls.record(request);
+        return answers.shift()!();
+      }),
+    );
+
+    await expect(client().pbx.voicemails.delete(SUBSCRIBER_ID, KEY)).resolves.toBeUndefined();
+    expect(calls.count).toBe(2);
+  });
+
+  it("throws a credential with the read scope only as a 403, sent once", async () => {
+    const calls = new Calls();
+    server.use(
+      http.delete(VOICEMAIL_URL, async ({ request }) => {
+        await calls.record(request);
+        return refusal(403, "forbidden");
+      }),
+    );
+
+    const error = await client().pbx.voicemails.delete(SUBSCRIBER_ID, KEY).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(PermissionDeniedError);
+    expect(calls.count).toBe(1);
+  });
+});
