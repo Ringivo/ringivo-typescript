@@ -4106,6 +4106,49 @@ export interface paths {
         get: operations["getVoicemail"];
         put?: never;
         post?: never;
+        /**
+         * Delete one voicemail (move it to the trash)
+         * @description Moves the message to the trash, as the phone's own delete does. Its `state` becomes
+         *     `deleted`, and the list shows it with `filter[state]=deleted`. The phone system's nightly
+         *     pass removes it one or two nights later; until then, `POST …/{key}/save` restores it. This
+         *     call never removes a message at once.
+         *
+         *     **We answer what the mailbox shows after the change.** We move the message on the phone
+         *     system, then read the mailbox again. **204** when it shows the message deleted. **503** when
+         *     it still shows the message where it was: send the request again.
+         *
+         *     **Safe to send again.** A message that is already deleted answers **204** at once, and we do
+         *     not call the phone system. Each delete that moves a message writes one audit entry.
+         */
+        delete: operations["deleteVoicemail"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pbx/subscribers/{subscriber}/voicemails/{key}/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save one voicemail, or restore a deleted one
+         * @description Moves the message to the saved folder, as the phone's own save does. A `new` message becomes
+         *     `saved`. A `deleted` message (in the trash) is restored and becomes `saved`. Send no body.
+         *
+         *     **We answer what the mailbox shows after the change.** We move the message on the phone
+         *     system, then read the mailbox again. **200** with the voicemail when it shows the message
+         *     saved, in the shape of a list item: no `contentUrl` and no `segments` (read the voicemail for
+         *     those). **503** when it still shows the message where it was: send the request again.
+         *
+         *     **Safe to send again.** A message that is already saved answers **200** at once, and we do not
+         *     call the phone system. Each save that moves a message writes one audit entry.
+         */
+        post: operations["saveVoicemail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4714,6 +4757,12 @@ export interface webhooks {
          *     placed that way. `data.origCallId` and `data.termCallId` are the SIP call-ids of the two legs;
          *     one of them is the `callId` a `pbx.recording.created` for this call carries.
          *     `filter[callId]` on `GET /v1/pbx/call-records` matches all three.
+         *
+         *     **Find the voicemail of a call.** When the call ended at the voicemail recorder of a
+         *     mailbox, `data.voicemailKey` is the `{key}` of
+         *     `GET /v1/pbx/subscribers/{subscriber}/voicemails/{key}`. The subscriber is the call record's
+         *     `toSubscriber`, or the subscriber of `data.domain` whose extension is
+         *     `data.answeringExtension`. A 404 on that read means the caller left no message.
          *
          *     **What `data` leaves out, and where to find it.** The rest of the EXTENDED tier is not sent,
          *     as a request that names no `fields[call-records]` does not get it. Nor are `hasRecording`,
@@ -6595,6 +6644,13 @@ export interface components {
             releaseCode?: string | null;
             /** @description The phone system's own sentence for how the call ended. */
             releaseText?: string | null;
+            /**
+             * @description As on the call-record resource: the `{key}` of the voicemail this call would have left,
+             *     when it ended at the voicemail recorder of a mailbox in this domain; else null. The body
+             *     has no subscriber link: read the call record (its `toSubscriber`), or find the subscriber
+             *     by `domain` and `answeringExtension`. A read that answers 404 means no message was left.
+             */
+            voicemailKey?: string | null;
             /** @description Does the phone system hide this record from its own call log? */
             hidden?: boolean;
         };
@@ -9824,6 +9880,19 @@ export interface components {
              */
             releaseText?: string | null;
             /**
+             * @description Where the voicemail of this call is, if the caller left one: the `{key}` of
+             *     `GET /v1/pbx/subscribers/{subscriber}/voicemails/{key}`, with the subscriber of the
+             *     `toSubscriber` relationship. Set only when the call ended at the voicemail recorder of a
+             *     mailbox in this record's domain; null in every other case.
+             *
+             *     **It is a pointer, not a proof.** A caller can reach the recorder and hang up before the
+             *     tone. Then no message exists, and the read answers **404** `voicemail_not_found`. The
+             *     read also answers 404 after the message was deleted and the phone system removed it
+             *     (one or two nights after the delete).
+             * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+             */
+            voicemailKey?: string | null;
+            /**
              * @deprecated
              * @description DEPRECATED — read `recordingStatus`. True exactly when `recordingStatus` is `available`,
              *     which is when `GET /v1/pbx/call-records/{id}/recordings` has at least one item to hand
@@ -10244,9 +10313,20 @@ export interface components {
             forwardedFrom: string | null;
             /**
              * @description The voicemail's key: its file name without `.wav` (`vm-<call id>`), the `{key}` of its
-             *     read. Unique in one mailbox: a copy in a second mailbox has the same key.
+             *     read. Unique in one mailbox: a copy in a second mailbox has the same key. It is the
+             *     `voicemailKey` of the call record of the call that left the message.
              */
             key: string;
+            /**
+             * Format: uuid
+             * @description The id of the call record of the call that left the message
+             *     (`GET /v1/pbx/call-records/{callRecord}`), found by the call id in `key`, in the
+             *     mailbox's domain. On a copy that a forward put in this mailbox, the call that left the
+             *     original. Null when we have no record of that call: a message older than our call
+             *     records, or a call whose record has not reached us yet (it can be set a few seconds
+             *     later).
+             */
+            callRecordId: string | null;
             /**
              * @description `available`: the phone system transcribed the message. `failed`: the transcription did
              *     not succeed. `none`: there is no transcript; it can become `available` about a minute
@@ -10350,9 +10430,11 @@ export interface components {
             };
         };
         /**
-         * @description The phone system did not answer the voicemail read (`code: voicemail_source_unavailable`).
-         *     Nothing is wrong with the request: send it again after `Retry-After` seconds. We keep no copy
-         *     of a voicemail, so there is no older answer to give instead.
+         * @description The phone system did not answer the voicemail read, or a save or a delete did not change the
+         *     message (`code: voicemail_source_unavailable`). Nothing is wrong with the request: send it
+         *     again after `Retry-After` seconds. We keep no copy of a voicemail, so there is no older answer
+         *     to give instead. A save or a delete is safe to send again: a message already saved, or
+         *     already deleted, is answered at once.
          */
         VoicemailSourceUnavailable: {
             headers: {
@@ -21240,6 +21322,7 @@ export interface operations {
                      *             "durationSeconds": 44,
                      *             "forwardedFrom": null,
                      *             "key": "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *             "callRecordId": "0b0e5a4e-6f5c-5a1e-9d3c-2f4a8b1c7d90",
                      *             "transcriptStatus": "available"
                      *           },
                      *           "relationships": {
@@ -21328,6 +21411,7 @@ export interface operations {
                      *           "durationSeconds": 44,
                      *           "forwardedFrom": null,
                      *           "key": "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *           "callRecordId": "0b0e5a4e-6f5c-5a1e-9d3c-2f4a8b1c7d90",
                      *           "transcriptStatus": "available",
                      *           "contentType": "audio/wav",
                      *           "contentUrl": "https://api.yourprovider.example/v1/pbx/subscribers/6f98cc5d-5248-5100-9967-8606e2993077/voicemails/vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76/content?domain=acme.example&expires=1796942339&user=101&signature=...",
@@ -21366,6 +21450,128 @@ export interface operations {
              *
              *     `code: voicemail_not_found` — the mailbox holds no voicemail with that id now. A deleted
              *     message stays one or two nights, then the phone system removes it.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["VoicemailSourceUnavailable"];
+        };
+    };
+    deleteVoicemail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The PBX subscriber's id. */
+                subscriber: components["parameters"]["PbxSubscriberId"];
+                /**
+                 * @description The voicemail's key in its mailbox: its file name without `.wav`, the `key` member of a list
+                 *     item (`vm-<call id>`). It does not change when the message is saved or deleted.
+                 * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+                 */
+                key: components["parameters"]["VoicemailKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mailbox shows the message deleted. No body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description `code: not_found` — no subscriber of yours has that id.
+             *
+             *     `code: voicemail_not_found` — the mailbox holds no voicemail with that key now. A message
+             *     the phone system has already removed from the trash answers this way.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["VoicemailSourceUnavailable"];
+        };
+    };
+    saveVoicemail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The PBX subscriber's id. */
+                subscriber: components["parameters"]["PbxSubscriberId"];
+                /**
+                 * @description The voicemail's key in its mailbox: its file name without `.wav`, the `key` member of a list
+                 *     item (`vm-<call id>`). It does not change when the message is saved or deleted.
+                 * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+                 */
+                key: components["parameters"]["VoicemailKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The voicemail, saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "voicemails",
+                     *         "id": "6f98cc5d-5248-5100-9967-8606e2993077:vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *         "attributes": {
+                     *           "state": "saved",
+                     *           "mailbox": "101",
+                     *           "domain": "acme.example",
+                     *           "fromNumber": "+15125550100",
+                     *           "fromName": "Ada Lovelace",
+                     *           "recordedAt": "2026-12-09T15:30:12Z",
+                     *           "durationSeconds": 44,
+                     *           "forwardedFrom": null,
+                     *           "key": "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *           "callRecordId": "0b0e5a4e-6f5c-5a1e-9d3c-2f4a8b1c7d90",
+                     *           "transcriptStatus": "available"
+                     *         },
+                     *         "relationships": {
+                     *           "subscriber": {
+                     *             "data": {
+                     *               "type": "subscribers",
+                     *               "id": "6f98cc5d-5248-5100-9967-8606e2993077"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.yourprovider.example/v1/pbx/subscribers/6f98cc5d-5248-5100-9967-8606e2993077/voicemails/vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VoicemailDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description `code: not_found` — no subscriber of yours has that id.
+             *
+             *     `code: voicemail_not_found` — the mailbox holds no voicemail with that key now. A message
+             *     the phone system has already removed from the trash cannot be restored.
              */
             404: {
                 headers: {
@@ -22283,6 +22489,7 @@ export interface operations {
                  *         "talkSeconds": 60,
                  *         "releaseCode": "end",
                  *         "releaseText": "Orig: Bye",
+                 *         "voicemailKey": null,
                  *         "hidden": false
                  *       }
                  *     }
