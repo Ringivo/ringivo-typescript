@@ -223,8 +223,8 @@ tags:
       Your DID inventory and where each number points.
 
       **Two axes, two scopes.** Who OWNS a number and where its calls GO are separate facts, and a
-      token may carry one without the other: `numbers:assign` moves ownership, `numbers:route` moves
-      the calls. A number goes into service in that order — give it to a customer, then point it at
+      token may carry one without the other: `numbers:assign` moves ownership (and writes your own
+      `notes` on a number), `numbers:route` moves the calls. A number goes into service in that order — give it to a customer, then point it at
       one of that customer's own destinations — and comes out of service in the reverse one.
 
       **Buying is two calls.** `GET /v1/available-numbers` offers numbers, each with an
@@ -388,6 +388,107 @@ tags:
       **`preference` ascending is tried first**, and equal preferences ring at the same time. A blank
       `port` resolves the host through DNS SRV; an explicit port disables that lookup.
 
+  - name: BYOT trunks
+    description: |
+      Your own trunks to and from carriers that you, the reseller, have your own account with
+      (console ADR-0127). An outbound trunk sends calls to your carrier; an inbound trunk takes
+      calls from your carrier's `sources`, over UDP or TCP, and each call goes to the number it is
+      for. Each trunk gets two addresses of its own, one in each region: give both to your carrier.
+      Each trunk has a monthly charge (`monthlyCharge`: $200.00 unless you agreed another rate),
+      from the day you make it to the day you delete it, also while it is inactive. A call that an
+      inbound trunk brings in costs the number's owner an inbound switching fee in place of the
+      number's inbound rate. A reseller user or a reseller credential only.
+  - name: Outbound routes
+    description: |
+      Which of your outbound BYOT trunks a call to a destination tries, in order (console ADR-0127).
+      A route sends every call whose number starts with its `prefix` to up to 4 entries: one of
+      your outbound trunks, or `telimatic` (our own termination). The longest prefix wins. The route
+      with the empty prefix is your default; with no default, calls go to `telimatic`. A trunk that
+      refuses or does not answer passes the call to the next entry; busy, and a caller who hangs
+      up, end the call. An inactive trunk is passed over, and a route with no entry the platform
+      can use is passed over as a whole. Emergency calls (911, 933) and service codes never use
+      routes. A reseller user or a reseller credential only.
+  - name: Verified caller IDs
+    description: |
+      Numbers on another carrier that a customer proved it controls, and can show as its caller ID
+      on outbound calls (console ADR-0126). Calls TO the number do not come to this platform: they
+      stay with the carrier that has the number. A verified caller ID is not a `phone-numbers`
+      resource. A phone number is one that this platform holds and routes; a verified caller ID is
+      only a number that a customer can show.
+
+      **Behind a switch.** The feature is turned on for each reseller. While it is off for yours,
+      every path of this resource answers **404**.
+
+      **Step 1, add the number.** `POST /v1/verified-caller-ids` with the number, the customer and an
+      optional label. It answers **201** with `state: unverified`. Nothing is sent to the number in
+      this step.
+
+      **Step 2, verify the number.**
+
+      1. `POST /v1/verified-caller-ids/{verifiedCallerId}/send-code` with how to send the code
+         (`call` or `text`). A 6-digit code goes to the number in an automated call or a text
+         message.
+      2. A person who answers the number gives you the code.
+      3. `POST /v1/verified-caller-ids/{verifiedCallerId}/verify` with the code. It answers **200**
+         with `state: verified`.
+      4. If the code did not arrive, send `send-code` again. You can change `codeMethod` each time.
+         The old code stops.
+
+      **Use it as a caller ID.**
+
+      - **A phone-system user:** after the verification, the console asks the customer's phone
+        system to add the number to its caller ID list. `phoneSystemListState` says when the number
+        is there. Then select it there for a user. This API does not set the caller ID of a user.
+        **This step is not live yet.** Until it is, `phoneSystemListState` is `null` for each caller
+        ID, the number is not in the caller ID list of the phone system, and only the SIP trunks can
+        send a verified number. When it is live, the number shows in the caller ID list of one
+        account only: as a rule the account that verified it first, and an account that has it
+        keeps it.
+      - **A SIP trunk:** nothing to do here. Each SIP trunk of the customer can send the number as
+        its caller ID while the state is `verified`. A number that is not verified is refused with
+        `403 Caller ID Not Permitted`.
+
+      **A number that this platform holds for a different account** is not a caller ID of your
+      customer while we hold it. The phone-system list and the SIP trunks leave it out, the state
+      stays `verified`, `phoneSystemListState` is `null`, and `phoneSystemListReason` says why. When
+      your customer itself ports the number in to us, the caller ID stays as it is, next to the new
+      phone number.
+
+      **The phone-system list.**
+
+      | `phoneSystemListState` | Meaning |
+      |---|---|
+      | `pending`, `provisioning` | The console is adding the number to the list. |
+      | `active` | The number is an option in the caller ID list of the phone system. |
+      | `failed` | The phone system did not take it, or cannot list it: the phone system already has the number, or another account verified the number first (a number shows in the list of one account only). `phoneSystemListReason` says why. Support can try again. |
+      | `null` | No list entry is owed: the number is not verified, the customer has no phone system, or this platform holds the number for a different account (`phoneSystemListReason` says so). |
+
+      A `failed` state does not stop the SIP trunks. They do not use this list.
+
+      **911.** A verified caller ID is in the list of emergency caller IDs of the phone system only
+      while its number has an active E911 registration (the Emergency addresses API), as any number
+      is. The console never sets one as an emergency caller ID, and nothing in this API sets an
+      emergency caller ID. Set an emergency caller ID for each
+      user and on each SIP trunk: a 911 call of a trunk with neither an emergency caller ID nor a
+      default caller ID shows the number that the trunk's phone system sent, which can be a verified
+      number.
+
+      **The two states.**
+
+      | `state` | Meaning | Can be a caller ID |
+      |---|---|---|
+      | `unverified` | The number was added. No correct code was entered yet. | No |
+      | `verified` | A correct code was entered. `verifiedAt` says when. | Yes |
+
+      One change is possible: `unverified` to `verified`, when a correct code is entered. A
+      verification has no expiry. A wrong code, an old code or a code that did not arrive does not
+      change the state. `DELETE` removes the caller ID.
+
+      **Errors.** Branch on `status` and `code`. When this API calls another system inside your
+      request and that system does not answer, the answer is a **502** whose `detail` tells you to
+      send the same request again. Nothing is left half done. When that system refuses for a reason
+      that a repeat does not change (for example, a text to a landline), the answer is a **422**
+      `code_not_deliverable`. Select the other method.
   - name: PBX subscribers
     description: |
       Every row on your customers' phone systems — people, and the auto attendants, call queues, AI
@@ -400,8 +501,10 @@ tags:
     description: |
       The web page your customers' phone apps show as an entry in their menu: the iOS and Android
       apps and the web phone. One page has an address (`url`), a menu label (`label`) and an icon
-      (`icon`), and it is set for a customer or for one of its subscribers. A subscriber with no page
-      of its own gets the customer's.
+      (`icon`), and it is set for a customer, for the users of one role of a customer (for example
+      every `Office Manager`), or for one subscriber. A subscriber with no page of its own gets the
+      page of its role; with none for its role either, the customer's. A customer with no page of its
+      own shows the menu entry only to the users of the roles that have one.
 
       **Your page signs its users in itself.** The app gives your page nothing about the user: no
       session token, no user id and no sign-in. When a user opens the page, the app loads the
@@ -545,6 +648,10 @@ paths:
         Send `tenant` on every mint. Omit it and the request is a **400** `invalid_request` saying
         so; a `tenant` sent with an empty value (`""` or `null`) counts as omitted, per RFC 6749
         section 3.2, and gets that same answer.
+
+        Your tenant ID is at the top of the API credentials page in the portal, with a copy button
+        (**Settings › API credentials** for a reseller; **Your workspace › API credentials** for
+        a customer, which also shows the customer ID).
 
         **This endpoint used to infer the tenant when your client held exactly one active grant, and
         that is deliberately gone.** It worked until the day your reseller granted your client a
@@ -2337,6 +2444,13 @@ paths:
 
         A trunk cannot be moved to another customer, and its addresses and destinations are not
         edited here: naming `sipTrunkIps` or `sipTrunkTargets` is a 422 that says where they live.
+
+        `staticHeaders` replaces the trunk's static headers; `{}` clears them. Only a reseller
+        credential may change them: a credential scoped to one customer gets 403 ("Only the reseller
+        can change static headers."), also for a PATCH of `staticHeaders` alone that sends the stored
+        map again. A name the trunk's carrier does not take is a 422 that names the ones it takes. A
+        Webex trunk (`mode: webex`) takes a PATCH of `staticHeaders` alone, the same map again too; any
+        other member sent to a Webex trunk is a 403, because it is managed on its Webex trunk page.
       security:
         - bearerAuth: [sip-trunks:write]
       requestBody:
@@ -2352,6 +2466,8 @@ paths:
                 attributes:
                   dialPolicy: nanp
                   enabled: false
+                  staticHeaders:
+                    x-customer: convovz
       responses:
         '200':
           description: The updated trunk.
@@ -4471,6 +4587,1275 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+  /v1/byot-trunks:
+    get:
+      tags: [BYOT trunks]
+      operationId: listByotTrunks
+      summary: List your BYOT trunks
+      description: |
+        Newest first. Filter by `direction` to list outbound or inbound trunks only. A reseller user
+        or a reseller credential only: a credential issued for one customer gets 403.
+      security:
+        - bearerAuth: [byot-trunks:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - name: filter[direction]
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TrunkDirection'
+      responses:
+        '200':
+          description: One page of your trunks.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ByotTrunkCollectionDocument'
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [BYOT trunks]
+      operationId: createByotTrunk
+      summary: Make a BYOT trunk
+      description: |
+        Makes the trunk and gives it two addresses of its own, one in each region. The monthly
+        charge starts now. `direction` cannot change later.
+
+        An outbound trunk needs `peers`; an inbound trunk needs `sources`. A member of the other
+        direction is refused: `peers`, `username`, `password` and the header lists are for
+        outbound trunks, and `sources` is for inbound trunks.
+
+        Refused with 422 (`validation_failed`, the member in `source.pointer`): a peer or source in
+        a private range or one of ours, a peer name under one of our domains, a source wider than
+        `/24` or with host bits set, a header list outside its grammar, a password with no
+        username, or a member of the other direction. Refused with 422 `byot_trunk_limit_reached`
+        on your 21st trunk of either direction (`meta.limit`). Refused with 409
+        `byot_addresses_exhausted` when no address of the trunk's direction is free: nothing was
+        made and nothing is charged; contact support.
+        A peer given as a DNS name must resolve: each of its A records is checked as an address
+        is, when you save. Refused with 503 `byot_trunk_passwords_unavailable` when a password
+        cannot be stored on our side: nothing was made; save without a password, or contact
+        support.
+      security:
+        - bearerAuth: [byot-trunks:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/ByotTrunkCreateRequest'
+            examples:
+              outbound:
+                summary: An outbound trunk to a carrier's SIP domain, address only
+                value:
+                  data:
+                    type: byot-trunks
+                    attributes:
+                      name: Example carrier
+                      direction: outbound
+                      peers:
+                        - host: example.sip.carrier.example
+                          transport: tcp
+                      calledNumberFormat: +e164
+                      callingNumberFormat: +e164
+                      staticHeaders:
+                        X-Caller-Id-Restricted: '{P-Asserted-Identity}'
+              inbound:
+                summary: An inbound trunk from a carrier's range and one address
+                value:
+                  data:
+                    type: byot-trunks
+                    attributes:
+                      name: Example carrier inbound
+                      direction: inbound
+                      sources: [198.51.100.0/28, 198.51.100.77]
+                      calledNumberFormat: +e164
+                      callingNumberFormat: nanp10
+      responses:
+        '201':
+          description: The trunk, with its two addresses.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ByotTrunkDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/ByotTrunkConflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ByotTrunkPasswordsUnavailable'
+
+  /v1/byot-trunks/{byotTrunk}:
+    parameters:
+      - $ref: '#/components/parameters/ByotTrunkId'
+    get:
+      tags: [BYOT trunks]
+      operationId: getByotTrunk
+      summary: Read one BYOT trunk
+      security:
+        - bearerAuth: [byot-trunks:read]
+      responses:
+        '200':
+          description: The trunk.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ByotTrunkDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [BYOT trunks]
+      operationId: updateByotTrunk
+      summary: Change a BYOT trunk
+      description: |
+        Send only the members you change. A list you send replaces the stored list (`peers` of an
+        outbound trunk, `sources` of an inbound one). Send `password: null` to remove the password,
+        and `username: null` to remove both. `direction`, `label` and `addresses` cannot change.
+        The same refusals as on create, and 403 (`byot_trunk_staff_managed`) on a trunk that
+        support manages. `active: false` is refused with 409 (`byot_trunk_in_emergency_route`)
+        while your emergency route names the trunk.
+      security:
+        - bearerAuth: [byot-trunks:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/ByotTrunkUpdateRequest'
+      responses:
+        '200':
+          description: The trunk as stored.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ByotTrunkDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ByotTrunkConflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '503':
+          $ref: '#/components/responses/ByotTrunkPasswordsUnavailable'
+    delete:
+      tags: [BYOT trunks]
+      operationId: deleteByotTrunk
+      summary: Delete a BYOT trunk
+      description: |
+        The trunk stops sending calls at once, its monthly charge ends, and its two addresses go
+        back to the pool at once. Refused with 409 while a route names it (`byot_trunk_in_route`,
+        `meta.routes` the count: change those routes first), and while your emergency route names
+        it (`byot_trunk_in_emergency_route`). Refused with 403
+        (`byot_trunk_staff_managed`) on a trunk that support manages.
+      security:
+        - bearerAuth: [byot-trunks:write]
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ByotTrunkConflict'
+
+  /v1/outbound-routes:
+    get:
+      tags: [Outbound routes]
+      operationId: listOutboundRoutes
+      summary: List your outbound routes
+      description: |
+        Ordered by prefix; the default route (empty prefix) comes first when it exists. A reseller
+        user or a reseller credential only: a credential issued for one customer gets 403.
+      security:
+        - bearerAuth: [outbound-routes:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - name: filter[prefix]
+          in: query
+          required: false
+          description: The route with exactly this prefix (digits; empty for the default route).
+          schema: { type: string, pattern: '^([1-9][0-9]{0,14})?$' }
+        - name: filter[trunk]
+          in: query
+          required: false
+          description: The routes that name this outbound trunk.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: One page of your routes.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/OutboundRouteCollectionDocument'
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Outbound routes]
+      operationId: createOutboundRoute
+      summary: Add a route
+      description: |
+        Refused with 422 (`validation_failed`, the member in `source.pointer`): a prefix that is not
+        empty or 1 to 15 digits starting 1 to 9; `911`, `933` or an N11 code; an entry that is not
+        one of your outbound trunks or `telimatic`; the same entry twice; no entry, or more than 4.
+        Refused with 422 `outbound_route_limit_reached` on your 5,001st route with a prefix
+        (`meta.limit`; the default route is not counted). Refused with 409 `outbound_route_exists`
+        when a route with this prefix exists.
+      security:
+        - bearerAuth: [outbound-routes:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/OutboundRouteCreateRequest'
+            example:
+              data:
+                type: outbound-routes
+                attributes:
+                  prefix: '16292589668'
+                  entries: [0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f, telimatic]
+      responses:
+        '201':
+          description: The route as stored. It reaches our edges in seconds.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/OutboundRouteDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/OutboundRouteConflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+    put:
+      tags: [Outbound routes]
+      operationId: replaceOutboundRoutes
+      summary: Replace all your prefix routes
+      description: |
+        Replaces every route that has a prefix with the list you send, in one step, so your own
+        system can keep the routes in step with it. The default route is not touched. A route you do
+        not send is deleted; one you send with the same entries and note is left as it is. A route
+        that leaves `note` out keeps its stored note. The whole list is checked first: one refusal
+        (422, `source.pointer` names the item, such as `/data/3/attributes/prefix`) changes nothing.
+        At most 5,000 routes (`outbound_route_limit_reached`); a prefix may appear once.
+      security:
+        - bearerAuth: [outbound-routes:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/OutboundRouteReplaceRequest'
+      responses:
+        '200':
+          description: The counts of what changed. Read the list with GET.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/OutboundRouteReplaceResultDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+
+  /v1/outbound-routes/{outboundRoute}:
+    parameters:
+      - $ref: '#/components/parameters/OutboundRouteId'
+    get:
+      tags: [Outbound routes]
+      operationId: getOutboundRoute
+      summary: Read one route
+      security:
+        - bearerAuth: [outbound-routes:read]
+      responses:
+        '200':
+          description: The route.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/OutboundRouteDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Outbound routes]
+      operationId: updateOutboundRoute
+      summary: Change a route's entries or note
+      description: |
+        A member you do not send is left as it is. The prefix cannot change (422); delete the route
+        and add a new one. The same refusals as on create.
+      security:
+        - bearerAuth: [outbound-routes:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/OutboundRouteUpdateRequest'
+      responses:
+        '200':
+          description: The route as stored.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/OutboundRouteDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+    delete:
+      tags: [Outbound routes]
+      operationId: deleteOutboundRoute
+      summary: Delete a route
+      description: Calls to the prefix then take the next shorter route, or the default.
+      security:
+        - bearerAuth: [outbound-routes:write]
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/outbound-routes/check:
+    post:
+      tags: [Outbound routes]
+      operationId: checkOutboundRoute
+      summary: Which route a number takes
+      description: |
+        Changes nothing. Answers with the route a call to the number takes now, as our edges look
+        it up: the longest prefix of the number whose route has an entry the platform can use, then
+        the default route. Each of the route's entries says whether it is tried now (`active`). With
+        no route, the call goes to `telimatic` and `prefix` is `null`. `911`, `933` and the N11
+        codes never use a route (422).
+      security:
+        - bearerAuth: [outbound-routes:read]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/RouteCheckRequest'
+            example:
+              data:
+                type: outbound-route-checks
+                attributes:
+                  number: '+16292589668'
+      responses:
+        '200':
+          description: The route that matches, or none (then the call goes to `telimatic`).
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/RouteCheckDocument'
+              example:
+                data:
+                  type: outbound-route-checks
+                  id: '16292589668'
+                  attributes:
+                    number: '+16292589668'
+                    prefix: '16292589668'
+                    entries:
+                      - kind: trunk
+                        trunk: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                        name: PupPilot Twilio
+                        active: true
+                      - kind: telimatic
+                        name: Telimatic termination
+                        active: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+
+  /v1/outbound-routes/emergency:
+    get:
+      tags: [Outbound routes]
+      operationId: getEmergencyRoute
+      summary: Read your emergency route
+      description: |
+        Your emergency route says where your 911 and 933 calls go: up to 4 entries, tried in order,
+        each one of your outbound trunks or `telimatic` (the Telimatic emergency carrier). `data` is
+        `null` when you have none: your 911 and 933 calls then go to the Telimatic emergency
+        carrier.
+      security:
+        - bearerAuth: [outbound-routes:read]
+      responses:
+        '200':
+          description: Your emergency route, or `data` null.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/EmergencyRouteDocument'
+              example:
+                data:
+                  type: outbound-emergency-routes
+                  id: 5f0c6a2e-1d2b-5c3d-9e4f-0a1b2c3d4e5f
+                  attributes:
+                    entries: [0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f, telimatic]
+                    callerFormat: e164
+                    createdAt: '2026-12-09T15:04:05.000000Z'
+                    updatedAt: '2026-12-09T15:04:05.000000Z'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Outbound routes]
+      operationId: setEmergencyRoute
+      summary: Set your emergency route
+      description: |
+        Sets the whole emergency route: send both `entries` and `callerFormat`. A 911 or 933 call
+        tries the entries in order. A trunk that refuses or does not answer passes the call to the
+        next entry. `telimatic` is the Telimatic emergency carrier, and it is used only when you list
+        it. Each trunk entry must be one of your ACTIVE outbound trunks; while it is listed it can be
+        neither deleted nor made inactive (409 `byot_trunk_in_emergency_route`). A trunk entry sends
+        the caller as `e164` (`+16295550100`) or `digits` (`16295550100`).
+      security:
+        - bearerAuth: [outbound-routes:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/EmergencyRouteRequest'
+            example:
+              data:
+                type: outbound-emergency-routes
+                attributes:
+                  entries: [0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f, telimatic]
+                  callerFormat: e164
+      responses:
+        '200':
+          description: Your emergency route as stored.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/EmergencyRouteDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+    delete:
+      tags: [Outbound routes]
+      operationId: deleteEmergencyRoute
+      summary: Remove your emergency route
+      description: |
+        Your 911 and 933 calls then go to the Telimatic emergency carrier. Answers 204 also when
+        you have no emergency route.
+      security:
+        - bearerAuth: [outbound-routes:write]
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/verified-caller-ids:
+    get:
+      tags: [Verified caller IDs]
+      operationId: listVerifiedCallerIds
+      summary: List verified caller IDs
+      description: |
+        Newest first. Filter by `customer` to list one customer's caller IDs, by `e164` to ask about
+        one number, or by `state` to find the ones that are not verified yet.
+
+        A credential issued for one customer lists that customer's caller IDs only.
+      security:
+        - bearerAuth: [caller-ids:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - name: sort
+          in: query
+          required: false
+          description: |
+            Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+            `-createdAt,-id`, newest first. Any other field is refused with a 400.
+          schema: { type: string }
+          example: -createdAt
+        - name: filter[customer]
+          in: query
+          required: false
+          description: The caller IDs of this customer (its `id` in `/v1/customers`).
+          schema: { type: string, format: uuid }
+        - name: filter[e164]
+          in: query
+          required: false
+          description: The caller IDs for this number, in E.164 with the leading `+` (URL-encoded as `%2B`).
+          schema: { type: string }
+          example: '+15105550119'
+        - name: filter[state]
+          in: query
+          required: false
+          description: The caller IDs in this state.
+          schema:
+            $ref: '#/components/schemas/VerifiedCallerIdState'
+      responses:
+        '200':
+          description: A page of verified caller IDs.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdCollectionDocument'
+              example:
+                data:
+                  - type: verified-caller-ids
+                    id: 5b0f6f0e-8a57-5d2c-9d0b-3a1c7e2f4b68
+                    attributes:
+                      e164: '+14155550142'
+                      label: Main line. Port date is March 3.
+                      state: verified
+                      codeMethod: null
+                      extension: null
+                      codeSentAt: null
+                      codeExpiresAt: null
+                      nextCodeAt: null
+                      attemptsLeft: null
+                      verifiedAt: '2026-11-12T17:03:40Z'
+                      verifiedMethod: call
+                      phoneSystemListState: active
+                      phoneSystemListReason: null
+                      inUse: true
+                      subscriberCount: 4
+                      createdAt: '2026-11-12T17:02:10Z'
+                      updatedAt: '2026-11-12T17:03:40Z'
+                    relationships:
+                      customer:
+                        data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                    links:
+                      self: https://api.example.com/v1/verified-caller-ids/5b0f6f0e-8a57-5d2c-9d0b-3a1c7e2f4b68
+                meta:
+                  page:
+                    size: 25
+                    nextCursor: null
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Verified caller IDs are not turned on for your account. Every path of this resource is a 404 then.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Verified caller IDs]
+      operationId: createVerifiedCallerId
+      summary: Add a caller ID (step 1)
+      description: |
+        Adds a number for one customer. It answers **201** with `state: unverified`. Nothing is
+        sent to the number, and no other system is called. Then send a code with
+        `POST /v1/verified-caller-ids/{verifiedCallerId}/send-code`.
+
+        **Which numbers are accepted.** A North American Numbering Plan number: `+1` and 10
+        digits. These are refused with a **422**:
+
+        - a number that is not `+1` and 10 digits;
+        - a `+1 900` number, which is a premium-rate number (`validation_failed`, with the words
+          `A 900 number is a premium-rate number. It cannot be a caller ID.`);
+        - a number that is already one of this customer's phone numbers (it needs no proof);
+        - a number that this platform holds for another account. The answer is
+          `Not available. Support settles it.` and says no more, so it does not show who has the
+          number.
+
+        A number that a port to this platform has not completed yet is accepted: it is not one of
+        the platform's active numbers.
+
+        **The count limit.** One customer can have 25 caller IDs, verified or not. Support can set
+        a different limit for your account, for each of its customers. The limit
+        can be 0. A request past the limit answers **422** `caller_id_limit_reached`.
+
+        **`rightToUseConfirmed` must be `true`.** It records that the customer has the right to
+        use the number as its caller ID. The record keeps who sent it and when.
+
+        **No `Idempotency-Key`.** This request spends no money. The `id` is made from the customer
+        and the number, so a second request for the same customer and number answers **409**
+        `caller_id_exists` with the `id` of the first one.
+
+        A credential issued for one customer may add caller IDs for that customer only. A customer
+        that is not yours answers **404**.
+      security:
+        - bearerAuth: [caller-ids:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/VerifiedCallerIdCreateRequest'
+            example:
+              data:
+                type: verified-caller-ids
+                attributes:
+                  e164: '+15105550119'
+                  label: Oakland office
+                  rightToUseConfirmed: true
+                relationships:
+                  customer:
+                    data:
+                      type: customers
+                      id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+      responses:
+        '201':
+          description: The caller ID, `unverified`. No code was sent yet.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdDocumentResponse'
+              example:
+                data:
+                  type: verified-caller-ids
+                  id: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+                  attributes:
+                    e164: '+15105550119'
+                    label: Oakland office
+                    state: unverified
+                    codeMethod: null
+                    extension: null
+                    codeSentAt: null
+                    codeExpiresAt: null
+                    nextCodeAt: null
+                    attemptsLeft: null
+                    verifiedAt: null
+                    verifiedMethod: null
+                    phoneSystemListState: null
+                    phoneSystemListReason: null
+                    inUse: false
+                    subscriberCount: 0
+                    createdAt: '2026-12-04T18:00:05Z'
+                    updatedAt: '2026-12-04T18:00:05Z'
+                  relationships:
+                    customer:
+                      data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                  links:
+                    self: https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: |
+            The `customer` relationship names a customer that is not yours. Or verified caller IDs
+            are not turned on for your account: every path of this resource is a 404 then.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '404'
+                    title: Customer not found
+                    detail: No customer of yours has that id.
+        '409':
+          description: |
+            This customer already has this number as a caller ID (`code: caller_id_exists`).
+            `meta.verifiedCallerId` is its id. If it is `unverified`, send it a code.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '409'
+                    code: caller_id_exists
+                    title: Caller ID already added
+                    detail: +15105550119 is already a caller ID of this customer.
+                    meta:
+                      verifiedCallerId: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+        '422':
+          description: |
+            The number or the document was refused: the number is not a North American number
+            (`code: validation_failed`), is a `+1 900` premium-rate number
+            (`code: validation_failed`), is already one of this customer's phone numbers
+            (`code: number_already_yours`), is not available (`code: number_not_available`), the
+            customer has its full count of caller IDs (`code: caller_id_limit_reached`), or
+            `rightToUseConfirmed` is not `true`. Each error's `source.pointer` names the member.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              examples:
+                notAvailable:
+                  summary: The platform holds the number for another account
+                  value:
+                    errors:
+                      - status: '422'
+                        code: number_not_available
+                        detail: Not available. Support settles it.
+                        source: { pointer: /data/attributes/e164 }
+                alreadyYours:
+                  summary: The number is one of this customer's own phone numbers
+                  value:
+                    errors:
+                      - status: '422'
+                        code: number_already_yours
+                        detail: +15105550119 is already a phone number of this customer. It needs no verification.
+                        source: { pointer: /data/attributes/e164 }
+                limitReached:
+                  summary: The customer has its full count of caller IDs
+                  value:
+                    errors:
+                      - status: '422'
+                        code: caller_id_limit_reached
+                        detail: This customer has 25 caller IDs, which is its limit. Remove one, or ask support for a higher limit.
+                        meta:
+                          limit: 25
+
+  /v1/verified-caller-ids/{verifiedCallerId}:
+    parameters:
+      - $ref: '#/components/parameters/VerifiedCallerIdId'
+    get:
+      tags: [Verified caller IDs]
+      operationId: getVerifiedCallerId
+      summary: Read one verified caller ID
+      description: |
+        Read it to see its `state`. A caller ID of another customer or account answers **404**,
+        not 403: the same answer that an id that names nothing gives.
+      security:
+        - bearerAuth: [caller-ids:read]
+      responses:
+        '200':
+          description: The verified caller ID.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Verified caller IDs]
+      operationId: updateVerifiedCallerId
+      summary: Change the label of a verified caller ID
+      description: |
+        Only `label` can change. To use another number, add it as a new caller ID. Every other
+        member is owned by the verification: a document that changes one of them is refused with a
+        **422**.
+      security:
+        - bearerAuth: [caller-ids:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/VerifiedCallerIdUpdateRequest'
+            example:
+              data:
+                type: verified-caller-ids
+                id: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+                attributes:
+                  label: Oakland office, front desk
+      responses:
+        '200':
+          description: The verified caller ID, with the new label.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+    delete:
+      tags: [Verified caller IDs]
+      operationId: deleteVerifiedCallerId
+      summary: Remove a verified caller ID
+      description: |
+        The customer can no longer show the number. Its SIP trunks stop in less than 2 minutes,
+        and the number goes out of the caller ID list of the customer's phone system.
+
+        **A caller ID that phone-system users still show is not removed.** The answer is a **409**
+        `caller_id_in_use`, and `meta.subscriberCount` says how many users show it. Change the
+        caller ID of those users in the phone system first, then send the delete again.
+        `GET /v1/verified-caller-ids/{verifiedCallerId}/subscribers` lists them.
+
+        To find the users, this request reads the console's own copy of the phone system's users.
+        If that copy cannot be read, the answer is a **503**, nothing is removed, and you can send
+        the request again.
+      security:
+        - bearerAuth: [caller-ids:write]
+      responses:
+        '204':
+          description: Removed. No body.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'Phone-system users still show this number (`code: caller_id_in_use`). Nothing was removed.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '409'
+                    code: caller_id_in_use
+                    title: Caller ID in use
+                    detail: 4 users show +14155550142. Change the caller ID of these users first.
+                    meta:
+                      subscriberCount: 4
+        '500':
+          description: |
+            The caller ID IS removed, and the request to update the customer's phone system could not
+            be queued. Support repairs the phone system; you do not need to send the request again.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '500'
+                    title: Phone system not updated
+                    detail: The caller ID +14155550142 was removed, but the phone system was not updated. Support repairs it. You do not need to do it again.
+        '503':
+          $ref: '#/components/responses/UsersNotReadable'
+
+  /v1/verified-caller-ids/{verifiedCallerId}/subscribers:
+    parameters:
+      - $ref: '#/components/parameters/VerifiedCallerIdId'
+    get:
+      tags: [Verified caller IDs]
+      operationId: listVerifiedCallerIdSubscribers
+      summary: List the phone-system users that show this number
+      description: |
+        The users of the customer's phone system whose caller ID is this number, extension first.
+        An empty list means that no user shows the number, and that `DELETE` can remove it.
+
+        The list comes from the console's own copy of the phone system's users. A change in the
+        phone system shows here in a few seconds. If that copy cannot be read, the answer is a
+        **503**: it never answers an empty list for "could not be read".
+      security:
+        - bearerAuth: [caller-ids:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+      responses:
+        '200':
+          description: A page of the users that show this number.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/CallerIdSubscriberCollectionDocument'
+              example:
+                data:
+                  - type: subscribers
+                    id: 6f98cc5d-5248-5100-9967-8606e2993077
+                    attributes:
+                      user: '101'
+                      domain: harbor-dental.example
+                      displayName: Front desk
+                      callerIdNumber: '+14155550142'
+                      kind: user
+                meta:
+                  page:
+                    size: 25
+                    nextCursor: null
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/UsersNotReadable'
+
+  /v1/verified-caller-ids/{verifiedCallerId}/send-code:
+    parameters:
+      - $ref: '#/components/parameters/VerifiedCallerIdId'
+    post:
+      tags: [Verified caller IDs]
+      operationId: sendVerifiedCallerIdCode
+      summary: Send a code (step 2)
+      description: |
+        Sends a 6-digit code to the number: an automated call that says the code
+        (`codeMethod: call`), or a text message (`codeMethod: text`). A code before it stops. It
+        answers **200** with the caller ID, still `unverified`, and the time when the code stops.
+        Then send the code to `POST /v1/verified-caller-ids/{verifiedCallerId}/verify`.
+
+        **You can change the method each time.** Send this request again with another
+        `codeMethod` when the first one did not reach the number.
+
+        **The code is sent inside this request.**
+
+        - If the service that sends the code does not answer, the answer is a **502**. A code
+          before it stays good, and you can send the same request again. If it did not answer in
+          time, the code can still arrive, so it counts for the limits.
+        - If it refuses this number with this method (for example, a text to a landline), the
+          answer is a **422** `code_not_deliverable`. A repeat gets the same answer. Select the
+          other method.
+
+        **Limits.** A request past a limit answers **429** with `Retry-After`:
+
+        - 1 code to one number each 60 seconds;
+        - 5 codes to one number in 24 hours, counted across every customer on the platform;
+        - 20 codes for one customer in 24 hours, and 100 for your account.
+
+        A code is counted when the request starts, before it is sent. So requests at the same
+        moment cannot pass a limit together.
+
+        **A `verified` caller ID gets no new code.** A verification has no expiry, so the answer
+        is a **409** `caller_id_already_verified`.
+
+        **`Idempotency-Key` is required,** because a code costs money. If you did not get the
+        answer, send the same request with the same key: you get the first answer again, marked
+        `Idempotent-Replay: true`, and no second code is sent.
+
+        - **No key** is a **400** `idempotency_key_required`; nothing is sent.
+        - **The same key with a different body** is a **422** `idempotency_key_reused`.
+        - **The same key while the first request still runs** waits up to 15 seconds, then answers
+          **409** `idempotency_key_in_use` with `Retry-After`. Retry with the SAME key.
+        - **Only a 200 is kept.** A refused request stores nothing, so the same key may be sent
+          again.
+
+        The body is flat JSON.
+      security:
+        - bearerAuth: [caller-ids:write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendCodeRequest'
+            examples:
+              call:
+                summary: A call to a number that a person answers
+                value:
+                  codeMethod: call
+              callWithMenu:
+                summary: A call to a number that a phone menu answers
+                value:
+                  codeMethod: call
+                  extension: ww2
+              text:
+                summary: A text message
+                value:
+                  codeMethod: text
+      responses:
+        '200':
+          description: The caller ID. A code is on its way to the number.
+          headers:
+            Idempotent-Replay:
+              description: '`true` when this is the stored answer to an earlier request with the same `Idempotency-Key`. Absent on a fresh answer.'
+              schema: { type: string, enum: ['true'] }
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdDocumentResponse'
+              example:
+                data:
+                  type: verified-caller-ids
+                  id: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+                  attributes:
+                    e164: '+15105550119'
+                    label: Oakland office
+                    state: unverified
+                    codeMethod: call
+                    extension: ww2
+                    codeSentAt: '2026-12-04T18:00:35Z'
+                    codeExpiresAt: '2026-12-04T18:10:35Z'
+                    nextCodeAt: '2026-12-04T18:01:35Z'
+                    attemptsLeft: 5
+                    verifiedAt: null
+                    verifiedMethod: null
+                    phoneSystemListState: null
+                    phoneSystemListReason: null
+                    inUse: false
+                    subscriberCount: 0
+                    createdAt: '2026-12-04T18:00:05Z'
+                    updatedAt: '2026-12-04T18:00:35Z'
+                  relationships:
+                    customer:
+                      data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                  links:
+                    self: https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+        '400':
+          description: |
+            The `Idempotency-Key` header is missing (`code: idempotency_key_required`) or is not 1 to
+            255 printable ASCII characters (`code: idempotency_key_invalid`), or the body has a member
+            that this request does not take (`code: unknown_member`). Nothing was sent.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The caller ID is already `verified` (`code: caller_id_already_verified`). Or the first
+            request with this `Idempotency-Key` is still running (`code: idempotency_key_in_use`):
+            retry after `Retry-After` with the SAME key.
+          headers:
+            Retry-After:
+              description: Sent with `idempotency_key_in_use` only. Seconds to wait before the retry.
+              schema: { type: integer }
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '409'
+                    code: caller_id_already_verified
+                    title: Already verified
+                    detail: +14155550142 is verified. It needs no new code.
+        '422':
+          description: |
+            The service that sends the code refused this number with this method
+            (`code: code_not_deliverable`): select the other method. Or the body was refused:
+            `extension` with `codeMethod: text`, or a value past its limit
+            (`code: validation_failed`). Or the `Idempotency-Key` was used with a different body
+            (`code: idempotency_key_reused`).
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '422'
+                    code: code_not_deliverable
+                    title: Code not deliverable
+                    detail: A code cannot go to this number in this way. Select the other method.
+                    source: { pointer: /codeMethod }
+        '429':
+          $ref: '#/components/responses/CodeLimitReached'
+        '502':
+          $ref: '#/components/responses/CodeNotSent'
+
+  /v1/verified-caller-ids/{verifiedCallerId}/verify:
+    parameters:
+      - $ref: '#/components/parameters/VerifiedCallerIdId'
+    post:
+      tags: [Verified caller IDs]
+      operationId: verifyVerifiedCallerId
+      summary: Enter the code (step 2)
+      description: |
+        Send the 6-digit code that the call or the text gave. A correct code answers **200** with
+        `state: verified` and `verifiedAt` set to now. Then:
+
+        - the console asks the customer's phone system to add the number to its caller ID list.
+          `phoneSystemListState` says when it is there;
+        - each SIP trunk of the customer can send the number in less than 2 minutes.
+
+        - **A wrong code** is a **422** `verification_code_wrong`. `meta.attemptsLeft` says how
+          many tries the code has left. After 5 wrong codes the code is closed. The state stays
+          `unverified`.
+        - **No open code** is a **409** `verification_code_closed`: the code is more than 10
+          minutes old, it got 5 wrong codes, or none was sent. Send a new code.
+        - **The check could not be made** is a **502** `verification_unavailable`. No try was
+          used and the code is still good. Send the same request again.
+        - **The phone system was not told** is a **503**: the caller ID is `verified`, and the
+          request to update the customer's phone system could not be queued. Send the same request
+          again: a repeat on a `verified` caller ID asks again.
+
+        A try is taken before the code is examined. So requests at the same moment cannot get more
+        than 5 tries for one code.
+
+        The body is flat JSON. This request spends no money and needs no `Idempotency-Key`. A
+        request for a caller ID that is already `verified` answers 200 again. If
+        `phoneSystemListState` is not `active`, it asks the phone system again.
+      security:
+        - bearerAuth: [caller-ids:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyCodeRequest'
+            example:
+              code: '407193'
+      responses:
+        '200':
+          description: The caller ID, `verified`.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/VerifiedCallerIdDocumentResponse'
+              example:
+                data:
+                  type: verified-caller-ids
+                  id: 9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+                  attributes:
+                    e164: '+15105550119'
+                    label: Oakland office
+                    state: verified
+                    codeMethod: null
+                    extension: null
+                    codeSentAt: null
+                    codeExpiresAt: null
+                    nextCodeAt: null
+                    attemptsLeft: null
+                    verifiedAt: '2026-12-04T18:02:31Z'
+                    verifiedMethod: call
+                    phoneSystemListState: pending
+                    phoneSystemListReason: null
+                    inUse: false
+                    subscriberCount: 0
+                    createdAt: '2026-12-04T18:00:05Z'
+                    updatedAt: '2026-12-04T18:02:31Z'
+                  relationships:
+                    customer:
+                      data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                  links:
+                    self: https://api.example.com/v1/verified-caller-ids/9c2d1a44-6e0b-5f3a-8b17-42d0c9e5a731
+        '400':
+          description: 'The body has a member that this request does not take (`code: unknown_member`). No try was used.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            No code is open for this caller ID (`code: verification_code_closed`): send a new code.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '409'
+                    code: verification_code_closed
+                    title: No open code
+                    detail: The code is more than 10 minutes old. Send a new code.
+        '422':
+          description: |
+            The code is not correct (`code: verification_code_wrong`; `meta.attemptsLeft` is the
+            number of tries that remain), or `code` is not 6 digits (`code: validation_failed`,
+            which uses no try).
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '422'
+                    code: verification_code_wrong
+                    title: Wrong code
+                    detail: That code is not correct. You have 3 tries left.
+                    source: { pointer: /code }
+                    meta:
+                      attemptsLeft: 3
+        '502':
+          description: |
+            The code could not be checked now (`code: verification_unavailable`). No try was used
+            and the code is still good. Send the same request again.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '502'
+                    code: verification_unavailable
+                    title: Verification unavailable
+                    detail: The code could not be checked. No try was used. Send the same request again.
+        '503':
+          description: |
+            The caller ID IS `verified`, and the request to update the customer's phone system could
+            not be queued. Send the same request again: a repeat on a `verified` caller ID answers 200
+            and asks again.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '503'
+                    title: Phone system not updated
+                    detail: +15105550119 is verified, but the phone system was not updated. Send the same request again.
+
   /v1/messaging-enablements:
     get:
       tags: [Text messaging]
@@ -5337,6 +6722,49 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      tags: [Phone numbers]
+      operationId: updatePhoneNumber
+      summary: Set or clear your note on a phone number
+      description: |
+        `notes` is the one attribute you may change: your own short note on the number, up to 255
+        characters. Send `null` or an empty string to remove it. Spaces at either end are removed.
+        Everything else about a number has its own endpoint (assign, route, release), so naming any
+        other attribute with a CHANGED value is a 422; echoing the document back unchanged is fine.
+
+        A credential scoped to one customer cannot change a note (**403**). A number that is not
+        yours answers **404**.
+      security:
+        - bearerAuth: [numbers:assign]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberUpdateRequest'
+            example:
+              data:
+                type: phone-numbers
+                id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                attributes:
+                  notes: Main line and 911
+      responses:
+        '200':
+          description: The number, with its note.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
         '429':
           $ref: '#/components/responses/RateLimited'
   /v1/phone-numbers/{phoneNumber}/customer:
@@ -6227,6 +7655,7 @@ paths:
                       newBillingNumber: null
                       serviceStreetNumber: '12'
                       serviceStreetName: Market Street
+                      serviceStreet2: null
                       serviceCity: Dover
                       serviceState: DE
                       serviceZip: '19901'
@@ -6438,6 +7867,7 @@ paths:
                     newBillingNumber: null
                     serviceStreetNumber: '12'
                     serviceStreetName: Market Street
+                    serviceStreet2: null
                     serviceCity: Dover
                     serviceState: DE
                     serviceZip: '19901'
@@ -6526,8 +7956,13 @@ paths:
         carries a hand-typed block and nothing else; on an order that holds all five parts, a
         written `endUserAddress` is replaced by their render.
 
+        **A suite, unit or floor goes in `serviceStreet2`.** It is optional. The rendered block puts it
+        on the street line after the street name (`250 Ehrlich Rd Suite B`), and a carrier that has
+        one street-name field receives the street name and the street 2 joined with one space.
+
         **Each part must be the kind of thing its attribute holds.** `serviceStreetNumber` is the
         house number only (`250`, `111C`, `12-34`); `serviceStreetName` is the street only, with no
+        city, state, ZIP or country in it; `serviceStreet2` is the suite, unit or floor only, with no
         city, state, ZIP or country in it; `serviceCity` is the city only; `serviceState` is a real
         two-letter US state or Canadian province code (`GA`, not `XX` and not `AE`); `serviceZip` is a
         US ZIP or a Canadian postal code. No part may hold a line break. A value that breaks one of
@@ -7848,9 +9283,10 @@ paths:
           after a change, or after a set or clear that failed part way (send it again). `true` does
           not prove that a set finished: after a **502**, always send the request again, or compare
           `page` with what you sent.
-        - `effective` is the page the apps show to a subscriber with no page of its own, or `null`
-          when the menu has no entry. `source` says where it comes from: `customer` (this page) or
-          `default` (a page our staff set for many customers).
+        - `effective` is the page the apps show to a subscriber with no page of its own and no page
+          for its role, or `null` when the menu has no entry. `source` says where it comes from:
+          `customer` (this page) or `default` (a page our staff set for many customers).
+        - `roles` lists the roles of the customer that have a page of their own.
       security:
         - bearerAuth: [pbx-app-pages:read]
       responses:
@@ -7875,6 +9311,7 @@ paths:
                       label: Missed calls
                       icon: call_missed
                     source: customer
+                    roles: [Office Manager]
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -7897,8 +9334,165 @@ paths:
       summary: Clear a customer's app page
       description: |
         Removes the customer's page. Its users then have no entry in the menu, except users with a
-        page of their own. **204** also when there was no page. A **502**
+        page of their own or of their role. **204** also when there was no page. A **502**
         means the phone system failed part way; send it again.
+      security:
+        - bearerAuth: [pbx-app-pages:write]
+      responses:
+        '204':
+          description: The page is cleared.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'The customer has no phone system (`title: No phone system`), or another change of the page is running (`title: Change in progress`).'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/AppPagePhoneSystemFailed'
+        '503':
+          $ref: '#/components/responses/AppPageUnavailable'
+
+  /v1/customers/{customer}/app-page/roles/{role}:
+    parameters:
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/AppPageRole'
+    post:
+      tags: [App pages]
+      operationId: setCustomerRoleAppPage
+      summary: Set the app page of one role of a customer
+      description: |
+        Sets or replaces the page of the users of one role of the customer, for example every
+        `Office Manager`. It outranks the customer's page for those users; a subscriber's own page
+        still outranks it. With a role page and no customer page, only the users of that role get the
+        menu entry. The body, its rules, the answers and the errors are those of
+        `POST /v1/customers/{customer}/app-page`. A role that is not one of `AppPageRole` is a **404**
+        (`title: No such role`) whose `detail` lists the roles. A role page shows only in an app that
+        sends the user's role when it reads its settings. The web phone and the iOS app do, by their
+        code; the Android app is not known yet. We have not yet tested a role page on a phone.
+      security:
+        - bearerAuth: [pbx-app-pages:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppPageSetRequest'
+            example:
+              url: 'https://app.example.com/managers'
+              label: Clinic overview
+              icon: dashboard
+      responses:
+        '200':
+          description: The page was set. The answer is what was written.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/AppPageDocument'
+              example:
+                data:
+                  type: app-pages
+                  id: '0198c4a1-9203-74c5-a6d7-819203142536:Office Manager'
+                  attributes:
+                    page:
+                      url: 'https://app.example.com/managers'
+                      label: Clinic overview
+                      icon: dashboard
+                    complete: true
+                    effective:
+                      url: 'https://app.example.com/managers'
+                      label: Clinic overview
+                      icon: dashboard
+                    source: role
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'The customer has no phone system (`title: No phone system`), or another change of the page is running (`title: Change in progress`).'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '422':
+          description: A member was refused. `source.pointer` names it. Nothing was written.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/AppPagePhoneSystemFailed'
+        '503':
+          $ref: '#/components/responses/AppPageUnavailable'
+    get:
+      tags: [App pages]
+      operationId: getCustomerRoleAppPage
+      summary: Read the app page of one role of a customer
+      description: |
+        Reads the page of one role of the customer, from our copy of the phone system's settings. It
+        shows a change a few seconds after a set or clear. `page` is the role's own page, or `null`.
+        `effective` is the page the apps show to a user of that role with no page of its own, and
+        `source` says where it comes from: `role`, `customer` or `default`. `complete` reads as on
+        the customer's page.
+      security:
+        - bearerAuth: [pbx-app-pages:read]
+      responses:
+        '200':
+          description: The page.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/AppPageDocument'
+              example:
+                data:
+                  type: app-pages
+                  id: '0198c4a1-9203-74c5-a6d7-819203142536:Office Manager'
+                  attributes:
+                    page:
+                      url: 'https://app.example.com/managers'
+                      label: Clinic overview
+                      icon: dashboard
+                    complete: true
+                    effective:
+                      url: 'https://app.example.com/managers'
+                      label: Clinic overview
+                      icon: dashboard
+                    source: role
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'The customer has no phone system (`title: No phone system`).'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/AppPageUnavailable'
+    delete:
+      tags: [App pages]
+      operationId: clearCustomerRoleAppPage
+      summary: Clear the app page of one role of a customer
+      description: |
+        Removes the page of one role of the customer. Its users then get the customer's page, except
+        users with a page of their own. **204** also when there was no page. A **502** means the
+        phone system failed part way; send it again.
       security:
         - bearerAuth: [pbx-app-pages:write]
       responses:
@@ -8413,8 +10007,9 @@ paths:
           not prove that a set finished: after a **502**, always send the request again, or compare
           `page` with what you sent.
         - `effective` is the page the apps show to this subscriber, or `null` when the menu has no entry.
-          `source` says where it comes from: `subscriber` (its own page), `customer` (the customer's
-          page) or `default` (a page our staff set for many customers).
+          `source` says where it comes from: `subscriber` (its own page), `role` (the page of the
+          subscriber's role, its `scope`), `customer` (the customer's page) or `default` (a page our
+          staff set for many customers).
       security:
         - bearerAuth: [pbx-app-pages:read]
       responses:
@@ -10454,6 +12049,15 @@ components:
       required: true
       description: The customer's id. A customer that is not on your account is a 404.
       schema: { type: string, format: uuid }
+    AppPageRole:
+      name: role
+      in: path
+      required: true
+      description: |
+        A phone-system role, as `GET /v1/pbx/subscribers` shows it in `scope`, percent-encoded
+        (`Office%20Manager`). Any other value is a 404.
+      schema:
+        $ref: '#/components/schemas/AppPageRole'
     PbxSubscriberId:
       name: subscriber
       in: path
@@ -10558,6 +12162,34 @@ components:
       description: The destination's id.
       schema: { type: string, format: uuid }
 
+    ByotTrunkId:
+      name: byotTrunk
+      in: path
+      required: true
+      description: The trunk's `id`.
+      schema: { type: string, format: uuid }
+    OutboundRouteId:
+      name: outboundRoute
+      in: path
+      required: true
+      description: The route's `id`.
+      schema: { type: string, format: uuid }
+    VerifiedCallerIdId:
+      name: verifiedCallerId
+      in: path
+      required: true
+      description: The verified caller ID's `id`.
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+        own reference. The same key and body return the first answer; a different body on a used
+        key is refused.
+      schema: { type: string, minLength: 1, maxLength: 255 }
+      example: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
   responses:
     Unauthenticated:
       description: No usable bearer token was presented.
@@ -10646,12 +12278,113 @@ components:
               - status: '502'
                 title: Phone system unreachable
                 detail: The phone system could not be reached. Nothing was changed — try again.
+    OutboundRouteConflict:
+      description: |
+        A route with this prefix exists (`outbound_route_exists`). Change that route, or delete it
+        first. Nothing was changed.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '409'
+                code: outbound_route_exists
+                title: Route exists
+                detail: You have a route for the prefix 1407. Change that route, or delete it first.
+                source: { pointer: /data/attributes/prefix }
+    ByotTrunkConflict:
+      description: |
+        The request clashes with what exists. `code` says which: `byot_addresses_exhausted` (no
+        address is free for a new trunk), `byot_trunk_in_route` (a route names the trunk;
+        `meta.routes` is the count) or `byot_trunk_in_emergency_route` (your emergency route names
+        the trunk, so it can be neither deleted nor made inactive; `meta.emergencyRoutes` is 1).
+        Nothing was changed.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '409'
+                code: byot_addresses_exhausted
+                title: No address free
+                detail: No address is free for a new trunk. Contact support.
+    ByotTrunkPasswordsUnavailable:
+      description: |
+        A trunk password cannot be stored on our side right now
+        (`code: byot_trunk_passwords_unavailable`). Nothing was changed. Save without a password,
+        or contact support.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '503'
+                code: byot_trunk_passwords_unavailable
+                title: Trunk passwords unavailable
+                detail: A trunk password cannot be stored right now. Save the trunk without a password, or contact support.
+                source:
+                  pointer: /data/attributes/password
     RateLimited:
       description: 'Too many requests (`code: rate_limited`).'
       content:
         application/vnd.api+json:
           schema:
             $ref: '#/components/schemas/ErrorDocument'
+    CodeLimitReached:
+      description: |
+        A limit on codes was reached (`code: rate_limited`). `Retry-After` and
+        `meta.retryAfterSeconds` say when the request can succeed. `meta.limit` names the limit:
+        `resend_wait` (60 seconds between two codes to one number), `number_daily`,
+        `customer_daily` or `account_daily`. Nothing was sent.
+      headers:
+        Retry-After:
+          description: Seconds to wait before the request can succeed.
+          schema: { type: integer }
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '429'
+                code: rate_limited
+                title: Too many codes
+                detail: You can send a new code to +15105550119 in 48 seconds.
+                meta:
+                  limit: resend_wait
+                  retryAfterSeconds: 48
+    CodeNotSent:
+      description: |
+        The service that sends the code did not answer, or answered with a fault
+        (`code: verification_unavailable`). The state did not change, and a code before it stays
+        good. A fault counts for no limit. No answer in time counts, because the code can still
+        arrive. Send the same request again, with the same `Idempotency-Key`.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '502'
+                code: verification_unavailable
+                title: Code not sent
+                detail: The code was not sent. Nothing changed. Send the same request again.
+    UsersNotReadable:
+      description: |
+        The console could not read its copy of the phone system's users. Nothing was changed. Send
+        the same request again.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '503'
+                title: Users not readable
+                detail: The users of the phone system could not be read. Nothing was changed. Send the same request again.
 
   schemas:
     # -- The mint (POST /oauth/token) -------------------------------------------------------------
@@ -10999,6 +12732,24 @@ components:
         - messaging_removal_running
         - messaging_removal_still_open
         - messaging_removal_not_recorded
+        - number_already_yours
+        - number_not_available
+        - caller_id_exists
+        - caller_id_limit_reached
+        - caller_id_already_verified
+        - code_not_deliverable
+        - verification_unavailable
+        - verification_code_closed
+        - verification_code_wrong
+        - caller_id_in_use
+        - byot_trunk_limit_reached
+        - byot_addresses_exhausted
+        - byot_trunk_in_route
+        - byot_trunk_in_emergency_route
+        - byot_trunk_staff_managed
+        - outbound_route_exists
+        - outbound_route_limit_reached
+        - byot_trunk_passwords_unavailable
     ErrorDocument:
       type: object
       required: [errors]
@@ -11279,6 +13030,25 @@ components:
                 archived: { type: boolean }
                 tags:
                   $ref: '#/components/schemas/Tags'
+              additionalProperties: true
+
+    PhoneNumberUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, enum: [phone-numbers] }
+            id: { type: string, format: uuid }
+            attributes:
+              type: object
+              description: |
+                Only `notes` may CHANGE. Any other attribute may be echoed back with its current
+                value, and is a 422 with a different one.
+              properties:
+                notes: { type: [string, 'null'], maxLength: 255 }
               additionalProperties: true
 
     # -- POST /v1/faxes ----------------------------------------------------------------------------
@@ -11693,7 +13463,7 @@ components:
                     data:
                       $ref: '#/components/schemas/ResourceIdentifier'
 
-    # -- phone-numbers (the resource is read-only; the verbs take flat bodies) ---------------------
+    # -- phone-numbers (only `notes` is writable, by PATCH; the verbs take flat bodies) -------------
     PhoneNumberResource:
       type: object
       required: [type, id]
@@ -11710,6 +13480,13 @@ components:
             country: { type: [string, 'null'] }
             activatedAt: { type: [string, 'null'], format: date-time }
             createdAt: { type: [string, 'null'], format: date-time }
+            notes:
+              type: [string, 'null']
+              maxLength: 255
+              description: |
+                Your own note on this number, such as "Temp number" or "Main line and 911". `null`
+                means no note. A credential scoped to one customer never sees this member: the note
+                is yours, not your customer's. Change it with `PATCH /v1/phone-numbers/{id}`.
             messaging:
               $ref: '#/components/schemas/PhoneNumberMessaging'
             voice:
@@ -14458,6 +16235,12 @@ components:
             the losing account lives on. On a full port it closes and the question has no answer.
         serviceStreetNumber: { type: [string, 'null'] }
         serviceStreetName: { type: [string, 'null'] }
+        serviceStreet2:
+          type: [string, 'null']
+          maxLength: 64
+          description: |
+            Optional. The suite, unit or floor (`Suite B`). The rendered `endUserAddress` puts it on
+            the street line after the street name.
         serviceCity: { type: [string, 'null'] }
         serviceState:
           type: [string, 'null']
@@ -14644,6 +16427,7 @@ components:
                 newBillingNumber: { type: [string, 'null'] }
                 serviceStreetNumber: { type: [string, 'null'] }
                 serviceStreetName: { type: [string, 'null'] }
+                serviceStreet2: { type: [string, 'null'], maxLength: 64 }
                 serviceCity: { type: [string, 'null'] }
                 serviceState: { type: [string, 'null'] }
                 serviceZip: { type: [string, 'null'] }
@@ -14771,9 +16555,12 @@ components:
       type: string
       description: |
         The primary region chosen for this customer. `partner_default` follows your account's default
-        region, so changing that default moves every customer that chose it; `use1` and `usw1` pin
-        the customer to one region.
-      enum: [partner_default, use1, usw1]
+        region, so changing that default moves every customer that chose it; `use1`, `usw1`, `cae1`
+        and `cae2` pin the customer to one region. `cae1` (Toronto) and `cae2` (Montreal) are legal
+        only with `dataResidencyCountry: CA`. A Canadian region places the customer's phone system
+        on that region's Canadian core; calls to and from carriers still pass through our US SIP
+        edges, and console data, call recordings and billing stay in the US.
+      enum: [partner_default, use1, usw1, cae1, cae2]
     CustomerTransport:
       type: string
       description: A SIP transport this customer's phone system offers.
@@ -15045,8 +16832,9 @@ components:
           enum: [app-pages]
         id:
           type: string
-          format: uuid
-          description: The customer's id, or the subscriber's.
+          description: |
+            The customer's id, or the subscriber's (both UUIDs). For a role page,
+            `<the customer's id>:<the role>`, such as `0198c4a1-9203-74c5-a6d7-819203142536:Office Manager`.
         attributes:
           $ref: '#/components/schemas/AppPageAttributes'
     AppPageDocument:
@@ -15060,7 +16848,7 @@ components:
       required: [page, complete, effective, source]
       properties:
         page:
-          description: The page set for this customer or subscriber itself; `null` when none is set.
+          description: The page set for this customer, role or subscriber itself; `null` when none is set.
           oneOf:
             - $ref: '#/components/schemas/AppPageValue'
             - type: 'null'
@@ -15071,17 +16859,42 @@ components:
             `false` for a few seconds after a change, or after a set or clear that failed part way.
         effective:
           description: |
-            The page the apps show: to this subscriber, or, for a customer, to a subscriber with no
-            page of its own. `null` when the menu has no entry.
+            The page the apps show: to this subscriber; for a role, to a user of that role with no
+            page of its own; for a customer, to a user with no page of its own and no page for its
+            role. `null` when the menu has no entry.
           oneOf:
             - $ref: '#/components/schemas/AppPageValue'
             - type: 'null'
         source:
           type: [string, 'null']
-          enum: [subscriber, customer, default, null]
+          enum: [subscriber, role, customer, default, null]
           description: |
-            Where `effective` comes from: `subscriber` (its own page), `customer` (the customer's
-            page) or `default` (a page our staff set for many customers). `null` when there is none.
+            Where `effective` comes from: `subscriber` (its own page), `role` (the page of its role,
+            or of this role), `customer` (the customer's page) or `default` (a page our staff set for
+            many customers). `null` when there is none.
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppPageRole'
+          description: |
+            Only on a read of a customer's page (`GET /v1/customers/{customer}/app-page`): the roles
+            of the customer that have a page of their own, sorted. Read each one with
+            `GET /v1/customers/{customer}/app-page/roles/{role}`.
+    AppPageRole:
+      type: string
+      description: |
+        A phone-system role, spelled as `GET /v1/pbx/subscribers` shows it in `scope`. In a path,
+        percent-encode the space (`Office%20Manager`).
+      x-external-vocabulary: The phone system's user scopes, as a subscriber's `scope` shows them
+      enum:
+        - Simple User
+        - Basic User
+        - Advanced User
+        - Call Center Agent
+        - Call Center Supervisor
+        - Site Manager
+        - Office Manager
+        - Reseller
 
     # -- tenants (the credential's own view of itself, ADR-0029) -----------------------------------
     TenantStatus:
@@ -15362,6 +17175,8 @@ components:
             type: string
             enum: [PCMU, PCMA, G722]
             x-external-vocabulary: RTP payload format names (IANA)
+        staticHeaders:
+          $ref: '#/components/schemas/SipTrunkStaticHeaders'
         registration:
           $ref: '#/components/schemas/SipTrunkRegistration'
         createdAt: { type: [string, 'null'], format: date-time }
@@ -15415,6 +17230,20 @@ components:
           $ref: '#/components/schemas/CollectionLinks'
         meta:
           $ref: '#/components/schemas/DocumentMeta'
+    SipTrunkStaticHeaders:
+      type: object
+      description: |
+        Header name to value. The edge adds each pair to every call the trunk makes, and your own
+        carrier reads it (for example `x-customer`, the code by which the carrier tells which of your
+        customers made the call). `{}` when the trunk has none. A trunk takes only the names its
+        reseller's carrier takes, at most four; a name is matched in any case and stored lowercase. A
+        value is 1 to 64 of letters, digits and `. _ ~ : @ + -`; an empty value is not sent.
+      maxProperties: 4
+      propertyNames:
+        pattern: '^[Xx]-[A-Za-z0-9-]{1,40}$'
+      additionalProperties:
+        type: string
+        pattern: '^[A-Za-z0-9._~:@+-]{0,64}$'
     SipTrunkWritableAttributes:
       type: object
       properties:
@@ -15443,6 +17272,8 @@ components:
           type: array
           minItems: 1
           items: { type: string, enum: [PCMU, PCMA, G722], x-external-vocabulary: RTP payload format names (IANA) }
+        staticHeaders:
+          $ref: '#/components/schemas/SipTrunkStaticHeaders'
     # A FLAT OBJECT, NOT AN `allOf` OVER THE WRITABLE SCHEMA: a TypedDict cannot re-require an
     # inherited key; both generators want a flat object here.
     SipTrunkCreateAttributes:
@@ -15761,6 +17592,866 @@ components:
         outbound call that reaches a greeting is `answered`. A user who calls a voicemail inside
         their own domain is an `internal` call, and it is `answered`.
       enum: [answered, missed]
+    # -- verified-caller-ids (console ADR-0126) ----------------------------------------------------
+    TrunkDirection:
+      type: string
+      description: |
+        `outbound`: we send calls to your carrier. `inbound`: your carrier sends calls to us, over
+        UDP or TCP, from its `sources` to the trunk's own addresses. While no inbound address is
+        ready, a create with `inbound` is refused with 409 (`byot_addresses_exhausted`).
+      enum: [outbound, inbound]
+    NumberFormat:
+      type: string
+      description: |
+        How the number is written on the wire. `+e164`: `+17014339304`. `e164`: `17014339304`.
+        `nanp10`: `7014339304`.
+      enum: [+e164, e164, nanp10]
+      x-external-vocabulary: The number formats of our carriers' trunk groups (egress ADR-0003), on the ITU-T E.164 plan
+    ByotTrunkAddress:
+      type: object
+      description: One of the trunk's own addresses.
+      required: [region, address]
+      properties:
+        region:
+          type: string
+          enum: [us-east, us-west]
+          x-external-vocabulary: The public names of our two calling regions, as a carrier's allowlist reads them
+        address:
+          type: string
+          format: ipv4
+    ByotTrunkPeer:
+      type: object
+      description: |
+        One host of your carrier, tried in the order of the list. A host is a DNS name or an IPv4
+        address. With no port and no transport, the name is resolved as SIP does (SRV, then A).
+      required: [host]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          example: sip.carrier.example
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        transport:
+          type: string
+          enum: [udp, tcp]
+    ByotTrunkSource:
+      type: string
+      description: |
+        One IPv4 address (`203.0.113.7`, the same as `/32`) or range (`203.0.113.0/28`), `/24` to
+        `/32`, with no host bits set. Not in a private or reserved range, and holding none of our
+        own addresses.
+      example: 203.0.113.0/28
+    ByotRelayHeaders:
+      type: array
+      description: |
+        Outbound only (`[]` on an inbound trunk). Up to 5 `X-` header names, or patterns with at
+        most one `*` (any run of letters, digits and `-`), that pass from your customers' calls to
+        this trunk. Any `X-` name; a name or pattern starting `X-Telimatic` (any case) is refused.
+      maxItems: 5
+      items:
+        type: string
+        pattern: '^[Xx]-(?=[A-Za-z0-9*-]{1,40}$)[A-Za-z0-9-]*\*?[A-Za-z0-9-]*$'
+    ByotStaticHeaders:
+      type: object
+      description: |
+        Outbound only (`{}` on an inbound trunk). Up to 5 headers added to every call to this trunk, name to value. A name is `X-` and 1 to
+        40 letters, digits or `-`, kept in the case you write. A value is 1 to 64 characters, each
+        one of `A-Z a-z 0-9 . _ ~ : @ + -` or a token `{Header-Name}`, which copies that header from
+        the call; when the call has no such header, the line is not sent. A name starting
+        `X-Telimatic` (any case) is refused, and a token may not name `X-Telimatic-*`,
+        `Authorization` or `Proxy-Authorization`.
+      maxProperties: 5
+      propertyNames:
+        pattern: '^[Xx]-[A-Za-z0-9-]{1,40}$'
+      additionalProperties:
+        type: string
+        minLength: 1
+        maxLength: 64
+        pattern: '^([A-Za-z0-9._~:@+-]|\{[A-Za-z0-9-]{1,40}\})+$'
+    ByotTrunk:
+      type: object
+      required: [type, id, attributes]
+      properties:
+        type: { type: string, enum: [byot-trunks] }
+        id:
+          type: string
+          format: uuid
+        attributes:
+          $ref: '#/components/schemas/ByotTrunkAttributes'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/ResourceMeta'
+    ByotTrunkAttributes:
+      type: object
+      description: A trunk as served. The password is never served; `hasPassword` says whether one is set.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        direction:
+          $ref: '#/components/schemas/TrunkDirection'
+        label:
+          type: string
+          readOnly: true
+          description: Our name for the trunk on the wire, `r-` and 10 characters.
+          example: r-7k2m9q4x1c
+        addresses:
+          type: array
+          readOnly: true
+          description: The trunk's own two addresses, one in each region. Give both to your carrier.
+          items:
+            $ref: '#/components/schemas/ByotTrunkAddress'
+        peers:
+          type: array
+          description: Outbound only, 1 to 8 hosts of your carrier. An inbound trunk has none (`[]`).
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ByotTrunkPeer'
+        sources:
+          type: array
+          description: |
+            Inbound: 1 to 16 IPv4 addresses or ranges (`/24` to `/32`) your carrier sends calls
+            from, written as the network address and the prefix (`203.0.113.7` reads back as
+            `203.0.113.7/32`), in address order. Calls from any other address to the trunk's
+            addresses are dropped. An outbound trunk has none (`[]`).
+          maxItems: 16
+          items:
+            $ref: '#/components/schemas/ByotTrunkSource'
+        calledNumberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+        callingNumberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+        username:
+          type: [string, 'null']
+          maxLength: 64
+          description: |
+            Outbound only, optional. Sent only when your carrier asks (a SIP challenge). Required
+            when you set a password. Always `null` on an inbound trunk.
+        hasPassword:
+          type: boolean
+          readOnly: true
+        relayHeaders:
+          $ref: '#/components/schemas/ByotRelayHeaders'
+        staticHeaders:
+          $ref: '#/components/schemas/ByotStaticHeaders'
+        active:
+          type: boolean
+          description: |
+            An inactive outbound trunk is skipped in every route; an inactive inbound trunk takes no
+            call. It keeps its addresses and its monthly charge.
+        monthlyCharge:
+          type: object
+          readOnly: true
+          description: Your monthly rate for a trunk.
+          required: [amount, currency]
+          properties:
+            amount:
+              type: string
+              description: A decimal string.
+              example: '200.00'
+            currency:
+              type: string
+              enum: [USD]
+              x-external-vocabulary: ISO 4217 currency codes
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+    ByotTrunkDocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ByotTrunk'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    ByotTrunkCollectionDocument:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ByotTrunk'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    ByotTrunkCreateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes]
+          properties:
+            type: { type: string, enum: [byot-trunks] }
+            attributes:
+              type: object
+              required: [name, direction]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                direction:
+                  $ref: '#/components/schemas/TrunkDirection'
+                peers:
+                  type: array
+                  description: Outbound only, and required there.
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    $ref: '#/components/schemas/ByotTrunkPeer'
+                sources:
+                  type: array
+                  description: Inbound only, and required there.
+                  minItems: 1
+                  maxItems: 16
+                  items:
+                    $ref: '#/components/schemas/ByotTrunkSource'
+                calledNumberFormat:
+                  $ref: '#/components/schemas/NumberFormat'
+                callingNumberFormat:
+                  $ref: '#/components/schemas/NumberFormat'
+                username:
+                  type: [string, 'null']
+                  maxLength: 64
+                password:
+                  type: [string, 'null']
+                  writeOnly: true
+                  minLength: 8
+                  maxLength: 128
+                  description: Optional. Never returned. Stored encrypted. Needs a username.
+                relayHeaders:
+                  $ref: '#/components/schemas/ByotRelayHeaders'
+                staticHeaders:
+                  $ref: '#/components/schemas/ByotStaticHeaders'
+                active:
+                  type: boolean
+                  default: true
+    ByotTrunkUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id, attributes]
+          properties:
+            type: { type: string, enum: [byot-trunks] }
+            id: { type: string, format: uuid }
+            attributes:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                peers:
+                  type: array
+                  description: Outbound only.
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    $ref: '#/components/schemas/ByotTrunkPeer'
+                sources:
+                  type: array
+                  description: Inbound only.
+                  minItems: 1
+                  maxItems: 16
+                  items:
+                    $ref: '#/components/schemas/ByotTrunkSource'
+                calledNumberFormat:
+                  $ref: '#/components/schemas/NumberFormat'
+                callingNumberFormat:
+                  $ref: '#/components/schemas/NumberFormat'
+                username:
+                  type: [string, 'null']
+                  maxLength: 64
+                password:
+                  type: [string, 'null']
+                  writeOnly: true
+                  minLength: 8
+                  maxLength: 128
+                  description: Never returned. `null` removes the password.
+                relayHeaders:
+                  $ref: '#/components/schemas/ByotRelayHeaders'
+                staticHeaders:
+                  $ref: '#/components/schemas/ByotStaticHeaders'
+                active:
+                  type: boolean
+    RouteEntry:
+      type: string
+      description: The `id` of one of your outbound trunks, or `telimatic` for our own termination.
+      example: telimatic
+    EmergencyRouteEntry:
+      type: string
+      description: |
+        The `id` of one of your active outbound trunks, or `telimatic` for the Telimatic emergency
+        carrier.
+      example: telimatic
+    EmergencyRouteAttributes:
+      type: object
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          description: The entries in the order a 911 or 933 call tries them.
+          items:
+            $ref: '#/components/schemas/EmergencyRouteEntry'
+        callerFormat:
+          type: string
+          enum: [e164, digits]
+          description: How a trunk entry sends the caller.
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+    EmergencyRoute:
+      type: [object, 'null']
+      description: Your emergency route, or `null` (on a read) when you have none.
+      required: [type, id, attributes]
+      properties:
+        type: { type: string, enum: [outbound-emergency-routes] }
+        id:
+          type: string
+          format: uuid
+        attributes:
+          $ref: '#/components/schemas/EmergencyRouteAttributes'
+    EmergencyRouteDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/EmergencyRoute'
+    EmergencyRouteRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes]
+          properties:
+            type: { type: string, enum: [outbound-emergency-routes] }
+            attributes:
+              type: object
+              additionalProperties: false
+              required: [entries, callerFormat]
+              properties:
+                entries:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/EmergencyRouteEntry'
+                callerFormat:
+                  type: string
+                  enum: [e164, digits]
+    OutboundRoute:
+      type: object
+      required: [type, id, attributes]
+      properties:
+        type: { type: string, enum: [outbound-routes] }
+        id:
+          type: string
+          format: uuid
+        attributes:
+          $ref: '#/components/schemas/OutboundRouteAttributes'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/ResourceMeta'
+    OutboundRouteAttributes:
+      type: object
+      description: A route as served.
+      properties:
+        prefix:
+          type: string
+          pattern: '^([1-9][0-9]{0,14})?$'
+          description: Digits, country code first, no `+`. Empty for the default route.
+          example: '16292589668'
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 4
+          uniqueItems: true
+          description: The entries in the order a call tries them.
+          items:
+            $ref: '#/components/schemas/RouteEntry'
+        note:
+          type: [string, 'null']
+          maxLength: 200
+        createdAt:
+          type: string
+          format: date-time
+          readOnly: true
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+    OutboundRouteDocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/OutboundRoute'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    OutboundRouteCollectionDocument:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutboundRoute'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    OutboundRouteCreateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes]
+          properties:
+            type: { type: string, enum: [outbound-routes] }
+            attributes:
+              type: object
+              additionalProperties: false
+              required: [prefix, entries]
+              properties:
+                prefix:
+                  type: string
+                  pattern: '^([1-9][0-9]{0,14})?$'
+                entries:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/RouteEntry'
+                note:
+                  type: [string, 'null']
+                  maxLength: 200
+    OutboundRouteUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id, attributes]
+          properties:
+            type: { type: string, enum: [outbound-routes] }
+            id: { type: string, format: uuid }
+            attributes:
+              type: object
+              additionalProperties: false
+              properties:
+                entries:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/RouteEntry'
+                note:
+                  type: [string, 'null']
+                  maxLength: 200
+    OutboundRouteReplaceRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [type, attributes]
+            properties:
+              type: { type: string, enum: [outbound-routes] }
+              attributes:
+                type: object
+                additionalProperties: false
+                required: [prefix, entries]
+                properties:
+                  prefix:
+                    type: string
+                    pattern: '^[1-9][0-9]{0,14}$'
+                  entries:
+                    type: array
+                    minItems: 1
+                    maxItems: 4
+                    uniqueItems: true
+                    items:
+                      $ref: '#/components/schemas/RouteEntry'
+                  note:
+                    type: [string, 'null']
+                    maxLength: 200
+                    description: Left out, the stored note is kept.
+    OutboundRouteReplaceResultDocument:
+      type: object
+      required: [meta]
+      properties:
+        meta:
+          type: object
+          required: [created, changed, deleted, unchanged]
+          properties:
+            created: { type: integer }
+            changed: { type: integer }
+            deleted: { type: integer }
+            unchanged: { type: integer }
+    RouteCheckRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes]
+          properties:
+            type: { type: string, enum: [outbound-route-checks] }
+            attributes:
+              type: object
+              additionalProperties: false
+              required: [number]
+              properties:
+                number:
+                  type: string
+                  description: The number as E.164, with or without `+`.
+    RouteCheckDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id, attributes]
+          properties:
+            type: { type: string, enum: [outbound-route-checks] }
+            id:
+              type: string
+              description: The number's digits.
+            attributes:
+              type: object
+              required: [number, prefix, entries]
+              properties:
+                number: { type: string }
+                prefix:
+                  type: [string, 'null']
+                  description: The prefix of the route that matched; `null` when none did.
+                entries:
+                  type: array
+                  items:
+                    type: object
+                    required: [kind, name, active]
+                    properties:
+                      kind:
+                        type: string
+                        enum: [trunk, telimatic]
+                      trunk:
+                        type: string
+                        format: uuid
+                      name: { type: string }
+                      active: { type: boolean }
+    VerifiedCallerIdState:
+      type: string
+      description: |
+        A stored value. `unverified`: the number was added and no correct code was entered yet.
+        `verified`: a correct code was entered. The only change is `unverified` to `verified`. A
+        verification has no expiry.
+      enum: [unverified, verified]
+    CodeMethod:
+      type: string
+      description: |
+        How the code goes to the number. `call`: an automated call says the code; it
+        works for a landline, a mobile and a number behind a menu (see `extension`). `text`: a
+        text message; it works only for a number that can get text messages.
+      enum: [call, text]
+    VerifiedCallerId:
+      type: object
+      required: [type, id, attributes, relationships]
+      properties:
+        type: { type: string, enum: [verified-caller-ids] }
+        id:
+          type: string
+          format: uuid
+          description: |
+            Made from the customer and the number, so one customer has at most one verified caller
+            ID for one number, and the id is the same after the number is removed and added again.
+        attributes:
+          $ref: '#/components/schemas/VerifiedCallerIdAttributes'
+        relationships:
+          type: object
+          required: [customer]
+          properties:
+            customer:
+              description: The customer that can show this number.
+              $ref: '#/components/schemas/RelationshipToOne'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/ResourceMeta'
+    VerifiedCallerIdAttributes:
+      type: object
+      required:
+        - e164
+        - label
+        - state
+        - codeMethod
+        - extension
+        - codeSentAt
+        - codeExpiresAt
+        - nextCodeAt
+        - attemptsLeft
+        - verifiedAt
+        - verifiedMethod
+        - phoneSystemListState
+        - phoneSystemListReason
+        - inUse
+        - subscriberCount
+        - createdAt
+        - updatedAt
+      properties:
+        e164:
+          type: string
+          pattern: '^\+1[2-9][0-9]{2}[2-9][0-9]{6}$'
+          description: The number, in E.164 with the leading `+`. A North American Numbering Plan number.
+          example: '+15105550119'
+        label:
+          type: [string, 'null']
+          maxLength: 80
+          description: Your own name for the number. Nobody outside your account sees it.
+        state:
+          $ref: '#/components/schemas/VerifiedCallerIdState'
+        codeMethod:
+          description: |
+            How the open code was sent. `null` when no code is open: none was sent, the last one
+            stopped, or the number is verified.
+          oneOf:
+            - $ref: '#/components/schemas/CodeMethod'
+            - type: 'null'
+        extension:
+          type: [string, 'null']
+          description: The keys that the call of the open code pressed after it was answered. `null` for a text, when none were given, and when no code is open.
+        codeSentAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the open code was sent. `null` when no code is open.
+        codeExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the open code stops, 10 minutes after `codeSentAt`. `null` when no code is open.
+        nextCodeAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            The earliest time a new code can be sent to this number. `null` when one can be sent
+            now.
+        attemptsLeft:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 5
+          description: The tries that the open code has left. `null` when no code is open.
+        verifiedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When the number was verified. `null` while the state is `unverified`.
+        verifiedMethod:
+          description: How the correct code was sent. `null` while the state is `unverified`. It is kept with the caller ID, not with the code.
+          oneOf:
+            - $ref: '#/components/schemas/CodeMethod'
+            - type: 'null'
+        phoneSystemListState:
+          type: [string, 'null']
+          enum: [pending, provisioning, active, failed, null]
+          description: |
+            The state of the number in the caller ID list of the customer's phone system. `null`
+            when no list entry is owed: the number is not verified, the customer has no phone
+            system, or this platform holds the number for a different account. See "The
+            phone-system list" above.
+        phoneSystemListReason:
+          type: [string, 'null']
+          description: |
+            Why the state is `failed`, in words. When this platform holds the number for a
+            different account, the state is `null` and this says so. `null` in each other case.
+        inUse:
+          type: [boolean, 'null']
+          description: |
+            `true` while one or more users of the customer's phone system show this number as their
+            caller ID. `DELETE` refuses a caller ID that is in use. `null` when the console could
+            not read its copy of the phone system's users.
+        subscriberCount:
+          type: [integer, 'null']
+          minimum: 0
+          description: How many users of the customer's phone system show this number as their caller ID. `null` when the users could not be read.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    VerifiedCallerIdDocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/VerifiedCallerId'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    VerifiedCallerIdCollectionDocument:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerifiedCallerId'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    VerifiedCallerIdCreateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes, relationships]
+          properties:
+            type: { type: string, enum: [verified-caller-ids] }
+            attributes:
+              type: object
+              required: [e164, rightToUseConfirmed]
+              additionalProperties: false
+              properties:
+                e164:
+                  type: string
+                  description: |
+                    The number to add. E.164 with the leading `+`; a North American number in a
+                    common written form (`(510) 555-0119`, `510-555-0119`, `+1 510.555.0119`:
+                    spaces, brackets, hyphens and dots) is accepted and stored as E.164.
+                  example: '+15105550119'
+                label:
+                  type: [string, 'null']
+                  maxLength: 80
+                rightToUseConfirmed:
+                  type: boolean
+                  const: true
+                  description: |
+                    Must be `true`: the customer has the right to use this number as its caller
+                    ID. Write-only; the record keeps who confirmed it and when.
+            relationships:
+              type: object
+              required: [customer]
+              properties:
+                customer:
+                  $ref: '#/components/schemas/RelationshipToOne'
+    VerifiedCallerIdUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id, attributes]
+          properties:
+            type: { type: string, enum: [verified-caller-ids] }
+            id: { type: string, format: uuid }
+            attributes:
+              type: object
+              required: [label]
+              properties:
+                label:
+                  type: [string, 'null']
+                  maxLength: 80
+    CallExtension:
+      type: [string, 'null']
+      maxLength: 20
+      pattern: '^[0-9A-D*#wW]*$'
+      description: |
+        For `codeMethod: call` only: keys to press after the call is answered, for a number that a
+        menu answers. Digits, `A` to `D`, `*` and `#` are pressed; `w` waits half a second and `W`
+        waits one second. `ww2` waits one second, then presses 2. At most 20 characters. Refused
+        with `codeMethod: text`. The record of the code keeps the keys.
+      example: ww2
+    SendCodeRequest:
+      type: object
+      required: [codeMethod]
+      additionalProperties: false
+      properties:
+        codeMethod:
+          $ref: '#/components/schemas/CodeMethod'
+        extension:
+          $ref: '#/components/schemas/CallExtension'
+    VerifyCodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          description: The 6-digit code, as a string so a leading zero is kept.
+          example: '407193'
+    CallerIdSubscriber:
+      type: object
+      description: |
+        One user of the customer's phone system. This is the subscriber resource that
+        `GET /v1/pbx/subscribers` serves. Only the members that this list needs are spelled out
+        here.
+      required: [type, id, attributes]
+      properties:
+        type: { type: string, const: subscribers }
+        id: { type: string, format: uuid }
+        attributes:
+          type: object
+          properties:
+            user:
+              type: string
+              description: The extension.
+            domain: { type: string }
+            displayName: { type: [string, 'null'] }
+            callerIdNumber:
+              type: [string, 'null']
+              description: The number that this user shows on outbound calls.
+            kind:
+              type: string
+              description: What the row is (`user`, `domain` for the domain template, and so on), as on `GET /v1/pbx/subscribers`.
+          additionalProperties: true
+        relationships:
+          type: object
+          additionalProperties: true
+    CallerIdSubscriberCollectionDocument:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CallerIdSubscriber'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+
     # -- Click-to-dial (POST /v1/pbx/subscribers/{subscriber}/calls) -------------------------------
     PbxCallRequest:
       type: object

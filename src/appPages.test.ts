@@ -1,9 +1,10 @@
 /**
  * The app page calls, asserted on the WIRE.
  *
- * Six calls on two namespaces: set, read and clear, for a customer and for
- * one subscriber. What is worth asserting is what the return value cannot
- * show:
+ * Nine calls on two namespaces: set, read and clear, for a customer, for one
+ * role of a customer (the role percent-encoded into one path segment), and
+ * for one subscriber. What is worth asserting is what the return value
+ * cannot show:
  *
  * - **A set sends FLAT JSON**, not a JSON:API document, as `application/json`,
  *   with `icon` only when it was named.
@@ -17,7 +18,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Calls, mockServer } from "../tests/msw.js";
-import { ConflictError, Ringivo, UnprocessableEntityError, isRetryable } from "./index.js";
+import { ConflictError, NotFoundError, Ringivo, UnprocessableEntityError, isRetryable } from "./index.js";
 
 const BASE_URL = "https://api.yourprovider.example";
 const TOKEN_URL = `${BASE_URL}/oauth/token`;
@@ -293,5 +294,117 @@ describe("a subscriber's app page", () => {
     await client().pbx.subscribers.clearAppPage("a/b");
 
     expect(deletes.at(0).url.pathname).toBe("/v1/pbx/subscribers/a%2Fb/app-page");
+  });
+});
+
+describe("a role's app page", () => {
+  // The path takes the role as the phone system spells it, space and all:
+  // it goes out percent-encoded as ONE segment.
+  const ROLE_PAGE_URL = `${CUSTOMER_PAGE_URL}/roles/Office%20Manager`;
+  const ROLE_PAGE_ID = `${CUSTOMER_ID}:Office Manager`;
+
+  it("sets the page with flat JSON on the role's encoded path, and reads the answer", async () => {
+    const posts = new Calls();
+    server.use(
+      http.post(ROLE_PAGE_URL, async ({ request }) => {
+        await posts.record(request);
+        return HttpResponse.json(
+          pageDocument(ROLE_PAGE_ID, { page: PAGE, complete: true, effective: PAGE, source: "role" }),
+        );
+      }),
+    );
+
+    const page = await client().customers.setRoleAppPage(CUSTOMER_ID, "Office Manager", PAGE);
+
+    expect(posts.at(0).url.pathname).toBe(`/v1/customers/${CUSTOMER_ID}/app-page/roles/Office%20Manager`);
+    expect(JSON.parse(posts.at(0).body)).toEqual(PAGE);
+    expect(posts.at(0).request.headers.get("content-type")).toBe("application/json");
+    expect(page.id).toBe(ROLE_PAGE_ID);
+    expect(page.source).toBe("role");
+    expect(page.roles).toBeNull();
+  });
+
+  it("resends a set after a 502, like the customer's", async () => {
+    const posts = new Calls();
+    server.use(
+      http.post(ROLE_PAGE_URL, async ({ request }) => {
+        await posts.record(request);
+        if (posts.count === 1) {
+          return HttpResponse.json(
+            { errors: [{ status: "502", title: "Phone system unreachable" }] },
+            { status: 502, headers: { "Retry-After": "0" } },
+          );
+        }
+        return HttpResponse.json(
+          pageDocument(ROLE_PAGE_ID, { page: PAGE, complete: true, effective: PAGE, source: "role" }),
+        );
+      }),
+    );
+
+    await client().customers.setRoleAppPage(CUSTOMER_ID, "Office Manager", PAGE);
+
+    expect(posts.count).toBe(2);
+    expect(posts.at(1).body).toBe(posts.at(0).body);
+  });
+
+  it("reads the role's page, and clears it with a DELETE that answers 204", async () => {
+    const calls = new Calls();
+    server.use(
+      http.get(ROLE_PAGE_URL, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json(
+          pageDocument(ROLE_PAGE_ID, { page: null, complete: true, effective: PAGE, source: "customer" }),
+        );
+      }),
+      http.delete(ROLE_PAGE_URL, async ({ request }) => {
+        await calls.record(request);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const page = await client().customers.getRoleAppPage(CUSTOMER_ID, "Office Manager");
+    await client().customers.clearRoleAppPage(CUSTOMER_ID, "Office Manager");
+
+    expect(calls.all.map((call) => call.request.method)).toEqual(["GET", "DELETE"]);
+    expect(page.page).toBeNull();
+    expect(page.source).toBe("customer");
+  });
+
+  it("maps a role the API does not know to a NotFoundError", async () => {
+    server.use(
+      http.get(`${CUSTOMER_PAGE_URL}/roles/Manager`, () =>
+        HttpResponse.json(
+          { errors: [{ status: "404", title: "No such role", detail: "The roles are: Simple User, Office Manager." }] },
+          { status: 404 },
+        ),
+      ),
+    );
+
+    const error = await client()
+      .customers.getRoleAppPage(CUSTOMER_ID, "Manager")
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect((error as NotFoundError).errors[0]?.title).toBe("No such role");
+  });
+
+  it("reads the roles that have a page off the customer's page", async () => {
+    server.use(
+      http.get(CUSTOMER_PAGE_URL, () =>
+        HttpResponse.json(
+          pageDocument(CUSTOMER_ID, {
+            page: PAGE,
+            complete: true,
+            effective: PAGE,
+            source: "customer",
+            roles: ["Office Manager", "Site Manager"],
+          }),
+        ),
+      ),
+    );
+
+    const page = await client().customers.getAppPage(CUSTOMER_ID);
+
+    expect(page.roles).toEqual(["Office Manager", "Site Manager"]);
   });
 });

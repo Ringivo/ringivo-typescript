@@ -1,7 +1,8 @@
 /**
  * Your customers: list them, read one, create one, change one, delete one,
  * give one a phone system or take it away, and set the app page its phone
- * apps show (`setAppPage()`, `getAppPage()`, `clearAppPage()`; appPages.ts).
+ * apps show (`setAppPage()`, `getAppPage()`, `clearAppPage()`, and the same
+ * three for one role: `setRoleAppPage()` and so on; appPages.ts).
  *
  *     const [us] = await client.regions.list();
  *     const customer = await client.customers.create({
@@ -47,7 +48,7 @@
  * `Idempotency-Key` on either, so a lost answer may hide a customer that was
  * made, and a second POST would make another (or answer 409). Look the
  * customer up before you send a create again. `update()`, `delete()`,
- * `removePbx()`, `setAppPage()` and `clearAppPage()` are resent on a
+ * `removePbx()`, and the app page sets and clears are resent on a
  * transient failure, like every read. A resent
  * DELETE whose first attempt did land answers 404 (`delete()`) or 409 `No
  * phone system` (`removePbx()`): read either as "already done".
@@ -62,7 +63,7 @@
  */
 import { JSONAPI_MEDIA_TYPE, JSON_MEDIA_TYPE, type Ringivo, callOptions, type RequestOptions, transportOf } from "./client.js";
 import type { components } from "./_generated/schema.js";
-import { appPageBody, type SetAppPageOptions } from "./appPages.js";
+import { type AppPageRole, appPageBody, type SetAppPageOptions } from "./appPages.js";
 import { PbxProvisioningTimeoutError, RequestAbortedError } from "./errors.js";
 import {
   type AppPage,
@@ -497,6 +498,69 @@ export class Customers {
   }
 
   /**
+   * Set or replace the app page of one role of the customer: the menu entry
+   * of every user of that role, such as every `Office Manager`. It outranks
+   * the customer's page for those users; a subscriber's own page still
+   * outranks it. With a role page and no customer page, only the users of
+   * that role get the entry.
+   *
+   * The body, the rules, the answer and the errors are those of
+   * `setAppPage()`, and it is resent the same way. A role the API does not
+   * know is a `NotFoundError` (`No such role`) whose `detail` lists the
+   * roles. A role page shows only in an app that sends the user's role when
+   * it reads its settings.
+   *
+   * Needs `pbx-app-pages:write`, on a credential for your whole account.
+   */
+  async setRoleAppPage(
+    customerId: string,
+    role: AppPageRole,
+    options: SetAppPageOptions,
+    requestOptions?: RequestOptions,
+  ): Promise<AppPage> {
+    const { data } = await transportOf(this.client)["/v1/customers/{customer}/app-page/roles/{role}"].POST({
+      // Resendable: the API says a repeated set changes nothing.
+      ...callOptions(this.client, requestOptions, true),
+      // FLAT JSON, as on the customer's page.
+      headers: { "Content-Type": JSON_MEDIA_TYPE },
+      params: { path: { customer: customerIdParam(customerId), role: roleParam(role) } },
+      body: appPageBody(options),
+    });
+
+    return appPageFromResource(dataObject(data));
+  }
+
+  /**
+   * Read the app page of one role of the customer. `page` is the role's own
+   * page, or `null`; `effective` is what a user of that role with no page of
+   * its own sees, and `source` is `role`, `customer` or `default`.
+   *
+   * Needs `pbx-app-pages:read`.
+   */
+  async getRoleAppPage(customerId: string, role: AppPageRole, requestOptions?: RequestOptions): Promise<AppPage> {
+    const { data } = await transportOf(this.client)["/v1/customers/{customer}/app-page/roles/{role}"].GET({
+      ...callOptions(this.client, requestOptions),
+      params: { path: { customer: customerIdParam(customerId), role: roleParam(role) } },
+    });
+
+    return appPageFromResource(dataObject(data));
+  }
+
+  /**
+   * Remove the app page of one role of the customer. Its users then get the
+   * customer's page, except users with a page of their own. 204 also when
+   * there was no page.
+   *
+   * Needs `pbx-app-pages:write`.
+   */
+  async clearRoleAppPage(customerId: string, role: AppPageRole, requestOptions?: RequestOptions): Promise<void> {
+    await transportOf(this.client)["/v1/customers/{customer}/app-page/roles/{role}"].DELETE({
+      ...callOptions(this.client, requestOptions),
+      params: { path: { customer: customerIdParam(customerId), role: roleParam(role) } },
+    });
+  }
+
+  /**
    * Read the customer until its phone system is built: until
    * `provisioningState` is `active`, or `failed`, which is answered too —
    * check it. A number can be routed to the phone system once it is `active`.
@@ -557,6 +621,15 @@ export class Customers {
  */
 function customerIdParam(value: string): string {
   return pathSegment(value, "a customer id is required");
+}
+
+/**
+ * A role as one path segment. `openapi-fetch` percent-encodes it
+ * (`Office Manager` goes out as `Office%20Manager`); the guard refuses the
+ * empty role and the dot segments, which would steer the request elsewhere.
+ */
+function roleParam(value: AppPageRole): components["schemas"]["AppPageRole"] {
+  return pathSegment(value, "a role is required") as components["schemas"]["AppPageRole"];
 }
 
 function dataObject(payload: unknown): RawJson {

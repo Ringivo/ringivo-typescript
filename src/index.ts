@@ -84,7 +84,15 @@
  * `Retry-After`. `isRetryable(error)` says whether the API's contract allows
  * the same call again later, from your own queue.
  */
-export type { SetAppPageOptions } from "./appPages.js";
+export type { AppPageRole, SetAppPageOptions } from "./appPages.js";
+export { ByotTrunks } from "./byotTrunks.js";
+export type {
+  ByotTrunkPeerSettings,
+  ByotTrunkSettings,
+  CreateByotTrunkOptions,
+  ListByotTrunksOptions,
+  NumberFormat,
+} from "./byotTrunks.js";
 export { DEFAULT_MAX_RETRIES, Ringivo } from "./client.js";
 export type { HeadersLike, RequestOptions, RingivoOptions } from "./client.js";
 export { Customers } from "./customers.js";
@@ -151,6 +159,10 @@ export type { RecordMessageOptions } from "./messages.js";
 export type {
   AppPage,
   AppPageValue,
+  ByotTrunk,
+  ByotTrunkAddress,
+  ByotTrunkPeer,
+  CallerIdSubscriber,
   CallRecord,
   CallRecordPage,
   Customer,
@@ -214,13 +226,28 @@ export type {
   SipTrunkRegistration,
   Tenant,
   ZtpDevice,
+  EmergencyRoute,
+  MonthlyCharge,
+  OutboundRoute,
+  OutboundRouteCheck,
+  OutboundRouteCheckEntry,
+  OutboundRouteReplaceResult,
+  VerifiedCallerId,
 } from "./models.js";
 export { Page, PagePromise } from "./pagination.js";
 export { CallRecords, Pbx, PbxDevices, PbxSubscribers } from "./pbx.js";
 export { PbxNumbers } from "./pbxNumbers.js";
 export type { CreatePbxNumberOptions, ListPbxNumbersOptions } from "./pbxNumbers.js";
+export { OutboundRoutes } from "./outboundRoutes.js";
+export type {
+  CreateOutboundRouteOptions,
+  ListOutboundRoutesOptions,
+  OutboundRouteSettings,
+  SetEmergencyRouteOptions,
+  UpdateOutboundRouteOptions,
+} from "./outboundRoutes.js";
 export { PhoneNumbers } from "./phoneNumbers.js";
-export type { ListPhoneNumbersOptions, RouteTarget } from "./phoneNumbers.js";
+export type { ListPhoneNumbersOptions, RouteTarget, UpdatePhoneNumberOptions } from "./phoneNumbers.js";
 export { Regions } from "./regions.js";
 export type {
   ListCallRecordsOptions,
@@ -252,6 +279,15 @@ export { Tenants } from "./tenants.js";
 export type { UpdateTenantOptions } from "./tenants.js";
 export { ZtpDevices } from "./ztpDevices.js";
 export type { CreateZtpDeviceOptions, ListZtpDevicesOptions, UpdateZtpDeviceOptions } from "./ztpDevices.js";
+export { VerifiedCallerIds } from "./verifiedCallerIds.js";
+export type {
+  CreateVerifiedCallerIdOptions,
+  ListCallerIdSubscribersOptions,
+  ListVerifiedCallerIdsOptions,
+  SendVerificationCodeOptions,
+  UpdateVerifiedCallerIdOptions,
+  VerifyCallerIdOptions,
+} from "./verifiedCallerIds.js";
 export { VERSION } from "./version.js";
 export { WebhookDeliveries } from "./webhookDeliveries.js";
 export type { ListWebhookDeliveriesOptions } from "./webhookDeliveries.js";

@@ -51,6 +51,7 @@ import { type PathBasedClient, createPathBasedClient } from "openapi-fetch";
 
 import type { paths } from "./_generated/schema.js";
 import { ClientCredentialsAuth, USER_AGENT } from "./auth.js";
+import { ByotTrunks } from "./byotTrunks.js";
 import { Customers } from "./customers.js";
 import { FaxAccountUsers } from "./faxAccountUsers.js";
 import { FaxAccounts } from "./faxAccounts.js";
@@ -58,6 +59,7 @@ import { Faxes } from "./faxes.js";
 import { InboundMessages } from "./inboundMessages.js";
 import { Messages } from "./messages.js";
 import { HostedMessagingOrders, MessagingEnablements } from "./messagingRequests.js";
+import { OutboundRoutes } from "./outboundRoutes.js";
 import { Pbx } from "./pbx.js";
 import { PbxNumbers } from "./pbxNumbers.js";
 import { PhoneNumbers } from "./phoneNumbers.js";
@@ -66,6 +68,7 @@ import { Regions } from "./regions.js";
 import { SipTrunkAddresses, SipTrunkDestinations, SipTrunks } from "./sipTrunks.js";
 import { Tenants } from "./tenants.js";
 import { type Fetch, send } from "./transport.js";
+import { VerifiedCallerIds } from "./verifiedCallerIds.js";
 import { VERSION } from "./version.js";
 import { WebhookDeliveries } from "./webhookDeliveries.js";
 import { WebhookEndpoints } from "./webhookEndpoints.js";
@@ -200,10 +203,12 @@ export interface RingivoOptions {
    * retries off.
    *
    * Only what is safe to send twice is retried: reads, deletes, the PATCH
-   * updates, the writes that carry an `Idempotency-Key` (a fax send,
-   * click-to-dial), and a POST the API declares safe to repeat (the app page
-   * set). A create without a key is sent once, because a lost answer may hide
-   * a row that was made. Only transient answers are retried: no
+   * updates, the PUTs of a whole state, the writes that carry an
+   * `Idempotency-Key` (a fax send, click-to-dial, a caller ID code, a BYOT
+   * trunk or outbound route create), and a POST the API declares safe to
+   * repeat (an app page set, a caller ID verify, a route check). A create
+   * without a key is sent once, because a lost answer may hide a row that
+   * was made. Only transient answers are retried: no
    * answer, a timeout, 408, 429, any 5xx, and the 409 `idempotency_key_in_use`.
    * The wait is the server's `Retry-After` when it gives one of up to 60
    * seconds, and otherwise a backoff from 0.5 s to 8 s with jitter. A longer
@@ -308,6 +313,15 @@ export class Ringivo {
 
   /** Numbers inside your customers' phone systems ("Add to PBX"). */
   readonly pbxNumbers: PbxNumbers;
+
+  /** Numbers your customers proved they may show as caller ID: add, send a code, verify. */
+  readonly verifiedCallerIds: VerifiedCallerIds;
+
+  /** SIP trunks between this platform and your own carrier, outbound or inbound. */
+  readonly byotTrunks: ByotTrunks;
+
+  /** Which outbound trunk a call tries, by prefix; and your emergency route. */
+  readonly outboundRoutes: OutboundRoutes;
 
   constructor(options: RingivoOptions) {
     if (!options.baseUrl) {
@@ -418,6 +432,9 @@ export class Ringivo {
     this.portOrders = new PortOrders(this);
     this.tenants = new Tenants(this);
     this.pbxNumbers = new PbxNumbers(this);
+    this.verifiedCallerIds = new VerifiedCallerIds(this);
+    this.byotTrunks = new ByotTrunks(this);
+    this.outboundRoutes = new OutboundRoutes(this);
   }
 
   toString(): string {

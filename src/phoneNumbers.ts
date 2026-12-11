@@ -1,7 +1,7 @@
 /**
- * The numbers in your inventory: list them, read one, give one to a
- * customer, and point it at that customer's phone system, fax account or SIP
- * trunk.
+ * The numbers in your inventory: list them, read one, set your note on one,
+ * give one to a customer, and point it at that customer's phone system, fax
+ * account or SIP trunk.
  *
  *     const [number] = (await client.phoneNumbers.list({ e164: "+13025550100" })).data;
  *     await client.phoneNumbers.assign(number.id, customer.id);
@@ -26,7 +26,7 @@
  * the customer's id, or `null` while the number is in your own pool.
  */
 import type { components } from "./_generated/schema.js";
-import { JSON_MEDIA_TYPE, type RequestOptions, type Ringivo, callOptions, transportOf } from "./client.js";
+import { JSONAPI_MEDIA_TYPE, JSON_MEDIA_TYPE, type RequestOptions, type Ringivo, callOptions, transportOf } from "./client.js";
 import {
   type PhoneNumber,
   type PhoneNumberStatus,
@@ -69,8 +69,15 @@ export type RouteTarget =
   | { targetType: "fax"; faxAccount: string }
   | { targetType: "sip_trunk"; sipTrunk: string };
 
+/** What `phoneNumbers.update()` accepts: your note is the one thing that changes. */
+export interface UpdatePhoneNumberOptions {
+  /** Your note, up to 255 characters, or `null` (or `""`) to remove it. */
+  notes: string | null;
+}
+
 type ListQuery = NonNullable<components["parameters"]["PhoneNumberInclude"]>;
 type RouteRequest = components["schemas"]["PhoneNumberRouteRequest"];
+type UpdateRequest = components["schemas"]["PhoneNumberUpdateRequest"];
 
 const INCLUDE_CUSTOMER: ListQuery = "customer";
 
@@ -118,6 +125,27 @@ export class PhoneNumbers {
     const { data } = await transportOf(this.client)["/v1/phone-numbers/{phoneNumber}"].GET({
       ...callOptions(this.client, requestOptions),
       params: { path: { phoneNumber: idParam(phoneNumberId) }, query: { include: INCLUDE_CUSTOMER } },
+    });
+    return phoneNumberFromResource(dataObject(data));
+  }
+
+  /**
+   * Set or clear your own note on a number, up to 255 characters: `null` or
+   * `""` removes it, and spaces at either end are removed. The note is the
+   * one thing a PATCH may change: who holds a number and where it routes
+   * have their own calls. A credential issued for one customer cannot change
+   * a note (403). Resent on a transient failure, like every PATCH.
+   *
+   * Needs `numbers:assign`.
+   */
+  async update(phoneNumberId: string, options: UpdatePhoneNumberOptions, requestOptions?: RequestOptions): Promise<PhoneNumber> {
+    const id = idParam(phoneNumberId);
+    const body: UpdateRequest = { data: { type: "phone-numbers", id, attributes: { notes: options.notes } } };
+    const { data } = await transportOf(this.client)["/v1/phone-numbers/{phoneNumber}"].PATCH({
+      ...callOptions(this.client, requestOptions, true),
+      headers: { "Content-Type": JSONAPI_MEDIA_TYPE },
+      params: { path: { phoneNumber: id } },
+      body,
     });
     return phoneNumberFromResource(dataObject(data));
   }
