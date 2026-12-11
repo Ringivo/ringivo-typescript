@@ -1164,6 +1164,79 @@ export interface TranscriptSegment {
 }
 
 /**
+ * One voicemail in one subscriber's mailbox, from `pbx.voicemails`.
+ *
+ * `list()` answers these without a link and without words: `contentType`,
+ * `contentUrl` and `segments` are null there, which means "not served
+ * here". `get()` serves all three.
+ *
+ * `key` is the voicemail's file name without `.wav` (`vm-<call id>`), and it
+ * is what `get(subscriberId, key)` takes. It does not change when the message
+ * is saved or deleted. A copy that a forward put in a second mailbox has the
+ * same `key` there, so a voicemail is named by the subscriber AND the key,
+ * never by the key alone. `id` is `<subscriber id>:<key>`: treat it as
+ * opaque. `subscriberId` is the mailbox's subscriber, read off the resource's
+ * relationship.
+ *
+ * `contentUrl` is a signed link to the audio, on your own API host, for five
+ * minutes. `pbx.voicemails.download()` follows it with no `Authorization`
+ * header. Every `get()` makes a new one: do not cache it, do not change it
+ * (the signature covers all of it), and do not hand it to anyone else.
+ */
+export interface Voicemail {
+  readonly id: string;
+  readonly key: string | null;
+  readonly subscriberId: string | null;
+  /**
+   * `new`, `saved` or `deleted`. A `deleted` message waits in the trash for
+   * one or two nights, then the phone system removes it.
+   */
+  readonly state: string | null;
+  /** The extension of the mailbox: the subscriber's `user`. */
+  readonly mailbox: string | null;
+  readonly domain: string | null;
+  /**
+   * E.164. Null when the caller was not a number (an extension of the same
+   * phone system, for example).
+   */
+  readonly fromNumber: string | null;
+  readonly fromName: string | null;
+  readonly recordedAt: Date | null;
+  readonly durationSeconds: number | null;
+  /** On a copy that a forward made: the mailbox it came from. Null on the message the call left. */
+  readonly forwardedFrom: string | null;
+  /**
+   * `available`, `failed` or `none`. A `none` can become `available` about a
+   * minute after the message was left.
+   */
+  readonly transcriptStatus: string | null;
+  /** The media type `contentUrl` serves, `audio/wav`. `get()` only. */
+  readonly contentType: string | null;
+  readonly contentUrl: string | null;
+  /**
+   * The transcript turns, `get()` only: today one turn with the whole text,
+   * `Speaker 1` on channel 0, and an empty array unless `transcriptStatus` is
+   * `available`. Null on a `list()` item.
+   */
+  readonly segments: readonly TranscriptSegment[] | null;
+  readonly raw: RawJson;
+}
+
+/**
+ * One subscriber's mailbox, from `pbx.voicemails.list()`.
+ *
+ * **Not a `Page`**: the API reads a mailbox whole and has no cursor. The
+ * voicemails are newest first by `recordedAt`; an empty array is a normal
+ * answer. `truncated` is `true` when one state held more messages than one
+ * read returns (200 in each state), so the oldest may be missing.
+ */
+export interface VoicemailList {
+  readonly data: readonly Voicemail[];
+  readonly truncated: boolean;
+  readonly raw: RawJson;
+}
+
+/**
  * A call this client ASKED FOR — the answer to `pbx.subscribers.call()`.
  *
  * It is an intent, not a call that happened. The server answers **202** the
@@ -1473,6 +1546,45 @@ export function transcriptsFromDocument(document: RawJson): readonly Transcript[
   return Object.freeze(
     (Array.isArray(data) ? data : []).filter(isRecord).map(transcriptFromResource),
   );
+}
+
+/** Build from one `voicemails` resource object. camelCase keys. */
+export function voicemailFromResource(resource: RawJson): Voicemail {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    key: text(attributes, "key"),
+    subscriberId: relationshipId(resource, "subscriber"),
+    state: text(attributes, "state"),
+    mailbox: text(attributes, "mailbox"),
+    domain: text(attributes, "domain"),
+    fromNumber: text(attributes, "fromNumber"),
+    fromName: text(attributes, "fromName"),
+    recordedAt: instant(attributes["recordedAt"]),
+    durationSeconds: integer(attributes, "durationSeconds"),
+    forwardedFrom: text(attributes, "forwardedFrom"),
+    transcriptStatus: text(attributes, "transcriptStatus"),
+    contentType: text(attributes, "contentType"),
+    contentUrl: text(attributes, "contentUrl"),
+    segments: segmentsFrom(attributes),
+    raw: resource,
+  });
+}
+
+/**
+ * One `pbx.voicemails.list()` document. `meta.truncated` is present and
+ * `true` only when a state held more than one read returns; anything else
+ * reads as `false`.
+ */
+export function voicemailListFromDocument(document: RawJson): VoicemailList {
+  const data = document.data;
+  const meta = nested(document, "meta");
+  return Object.freeze({
+    data: Object.freeze((Array.isArray(data) ? data : []).filter(isRecord).map(voicemailFromResource)),
+    truncated: meta?.["truncated"] === true,
+    raw: document,
+  });
 }
 
 /** Build from the JSON:API resource the 202 carries — `pbx.subscribers.call()`. */

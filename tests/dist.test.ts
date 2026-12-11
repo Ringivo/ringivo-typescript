@@ -59,7 +59,7 @@ interface Surface {
     webhookEndpoints: object;
     webhookDeliveries: object;
     webhookTestDeliveries: object;
-    pbx: { callRecords: object; subscribers: object; devices: object };
+    pbx: { callRecords: object; subscribers: object; devices: object; voicemails: object };
     customers: object;
     regions: object;
     phoneNumbers: object;
@@ -263,14 +263,14 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       scopes: ["pbx-users:read"],
     });
 
-    // Three collections hung off one namespace, and the surface's two writes:
+    // Four collections hung off one namespace, and the surface's two writes:
     // `call()` on the subscribers one, `requestTranscript()` on the call log.
     expect(
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx))
         .filter((name) => name !== "constructor")
         .sort(),
     ).toEqual([]);
-    expect(Object.keys(client.pbx).sort()).toEqual(["callRecords", "devices", "subscribers"]);
+    expect(Object.keys(client.pbx).sort()).toEqual(["callRecords", "devices", "subscribers", "voicemails"]);
     expect(
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx.callRecords))
         .filter((name) => name !== "constructor")
@@ -294,6 +294,11 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
         .filter((name) => name !== "constructor")
         .sort(),
     ).toEqual(["get", "list"]);
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx.voicemails))
+        .filter((name) => name !== "constructor")
+        .sort(),
+    ).toEqual(["download", "get", "list"]);
   });
 
   it("exposes the whole customers surface", async () => {

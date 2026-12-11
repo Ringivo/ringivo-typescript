@@ -4044,6 +4044,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/pbx/subscribers/{subscriber}/voicemails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the voicemails of one subscriber's mailbox
+         * @description The voicemails in one subscriber's mailbox, newest first, in all three states unless
+         *     `filter[state]` names some. The phone system lists one mailbox at a time, so a list is one
+         *     mailbox: the subscriber's id is from `GET /v1/pbx/subscribers`. There is no filter on time.
+         *
+         *     **We keep no copy.** Each request reads the mailbox from the phone system, so the list is
+         *     what the mailbox holds now. When the phone system does not answer, the answer is **503**
+         *     `voicemail_source_unavailable` with `Retry-After`; send the request again.
+         *
+         *     **This list is not paged.** A mailbox is read whole, up to 200 messages in each state, and
+         *     sorted newest first. When a state holds more, `meta.truncated` is `true`. The list carries no
+         *     audio link and no transcript turns: read one voicemail for those.
+         */
+        get: operations["listVoicemails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pbx/subscribers/{subscriber}/voicemails/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one voicemail, with its audio link and its transcript
+         * @description One voicemail, with `contentUrl` (a link to its audio) and `segments` (its transcript, as
+         *     speaker turns).
+         *
+         *     **`{key}` is the voicemail's key**: its file name without `.wav` (`vm-<call id>`), the
+         *     `key` member of a list item (or follow its `links.self`). It does not change when the
+         *     message is saved or deleted. A copy that a forward put in a second mailbox has the same key
+         *     there, under that subscriber.
+         *
+         *     **`contentUrl` is a time-limited link on your own API host.** Follow it with a plain `GET`
+         *     and **no `Authorization` header**: the signature it carries is the authorization. It works
+         *     for five minutes. Every read mints a new link and writes one audit entry, naming who asked;
+         *     a read that returns transcript turns writes a second one.
+         *
+         *     **The transcript.** `transcriptStatus` is `available` when the phone system transcribed the
+         *     message: `segments` then holds one turn, `Speaker 1` on channel 0, with the whole text.
+         *     `failed` means the transcription did not succeed (for example, no speech), and `none` that
+         *     there is no transcript; both have no turns. A `none` can become `available` about one minute
+         *     after the message was left. The phone system transcribes a voicemail only when the user's
+         *     voicemail transcription and voicemail email are on.
+         */
+        get: operations["getVoicemail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pbx/subscribers/{subscriber}/voicemails/{key}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a voicemail's audio (the URL a voicemail read names)
+         * @description **You do not build this URL — you follow it.** The read of one voicemail
+         *     (`GET /v1/pbx/subscribers/{subscriber}/voicemails/{key}`) carries a `contentUrl`, and this
+         *     is where it points. Treat it as opaque: the signature covers the
+         *     whole address, so editing the path, the host or any query parameter invalidates it.
+         *
+         *     Send **no `Authorization` header**. The signature is the authorization here, which is why
+         *     this operation publishes no security scheme. The link stops working five minutes after the
+         *     read that minted it.
+         *
+         *     The audio is read from the phone system on each request and served as `audio/wav`, with
+         *     `Content-Disposition: inline`.
+         *
+         *     **One byte range is supported**, as for a recording: `bytes=a-b`, `bytes=a-` or `bytes=-n`
+         *     answers **206** with `Content-Range`; a range that starts at or past the end answers **416**
+         *     with `Content-Range: bytes *\/<size>`; anything else gets the whole file with a **200**.
+         */
+        get: operations["downloadVoicemail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export interface webhooks {
     "fax.received": {
@@ -5042,7 +5144,7 @@ export interface components {
          *     detail.
          * @enum {string}
          */
-        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_route_limit_reached" | "byot_trunk_passwords_unavailable";
+        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_route_limit_reached" | "byot_trunk_passwords_unavailable";
         ErrorDocument: {
             errors: components["schemas"]["Error"][];
         };
@@ -10097,6 +10199,114 @@ export interface components {
             data: components["schemas"]["TranscriptWithSegmentsResource"];
             meta?: components["schemas"]["CallRecordReadMeta"];
         };
+        /**
+         * @description camelCase only. `contentType`, `contentUrl` and `segments` are on the read of one voicemail
+         *     (`GET /v1/pbx/subscribers/{subscriber}/voicemails/{key}`) and never in the list.
+         */
+        VoicemailAttributes: {
+            /**
+             * @description The folder the message is in. `new` until the user saves it (on the phone or in the
+             *     portal), `saved` after, and `deleted` while it waits in the trash for the phone system's
+             *     nightly pass, one or two nights.
+             * @enum {string}
+             */
+            state: "new" | "saved" | "deleted";
+            /**
+             * @description The extension of the mailbox — the subscriber's `user`.
+             * @example 101
+             */
+            mailbox: string;
+            /**
+             * @description The PBX domain of the mailbox.
+             * @example acme.example
+             */
+            domain: string;
+            /**
+             * @description The number that left the message, in E.164, by the rule a call record's numbers follow.
+             *     Null when the phone system names the caller by something that is not a number (an
+             *     extension of the same system, for example).
+             * @example +15125550100
+             */
+            fromNumber: string | null;
+            /** @description The caller's name, as the phone system received it. */
+            fromName: string | null;
+            /**
+             * Format: date-time
+             * @description When the message was recorded, in UTC.
+             */
+            recordedAt: string | null;
+            /** @description How long the message runs, in seconds. */
+            durationSeconds: number | null;
+            /**
+             * @description On a copy that a forward put in this mailbox: the mailbox it came from. Null on the
+             *     message the call left.
+             */
+            forwardedFrom: string | null;
+            /**
+             * @description The voicemail's key: its file name without `.wav` (`vm-<call id>`), the `{key}` of its
+             *     read. Unique in one mailbox: a copy in a second mailbox has the same key.
+             */
+            key: string;
+            /**
+             * @description `available`: the phone system transcribed the message. `failed`: the transcription did
+             *     not succeed. `none`: there is no transcript; it can become `available` about a minute
+             *     after the message was left.
+             * @enum {string}
+             */
+            transcriptStatus: "available" | "failed" | "none";
+            /**
+             * @description The media type `contentUrl` serves. Read of one voicemail only.
+             * @enum {string}
+             */
+            contentType?: "audio/wav";
+            /**
+             * Format: uri
+             * @description A download link on your own API host, for five minutes. Fetch it with a plain `GET` and
+             *     no `Authorization` header. Opaque: any edit invalidates it. Read of one voicemail only.
+             */
+            contentUrl?: string;
+            /**
+             * @description The transcript, as speaker turns. Today one turn holds the whole text, `Speaker 1` on
+             *     channel 0. Empty when `transcriptStatus` is not `available`. Read of one voicemail only.
+             */
+            segments?: components["schemas"]["TranscriptSegment"][];
+        };
+        VoicemailRelationships: {
+            subscriber?: components["schemas"]["RelationshipToOne"];
+        };
+        VoicemailResource: {
+            /** @enum {string} */
+            type: "voicemails";
+            /**
+             * @description `<subscriber id>:<key>` — unique in the API, because a copy that a forward put in a
+             *     second mailbox has the same key there. Treat it as opaque; to read the voicemail,
+             *     follow `links.self`.
+             */
+            id: string;
+            attributes: components["schemas"]["VoicemailAttributes"];
+            relationships?: components["schemas"]["VoicemailRelationships"];
+            links?: {
+                /**
+                 * Format: uri
+                 * @description The address of this voicemail's read, `/v1/pbx/subscribers/{subscriber}/voicemails/{key}`.
+                 */
+                self: string;
+            };
+        };
+        VoicemailCollectionDocument: {
+            /** @description Newest first by `recordedAt`. Not paged. */
+            data: components["schemas"]["VoicemailResource"][];
+            meta?: {
+                /**
+                 * @description Present and `true` when a state holds more messages than one read returns (200):
+                 *     the list may not hold the oldest ones.
+                 */
+                truncated?: boolean;
+            };
+        };
+        VoicemailDocument: {
+            data: components["schemas"]["VoicemailResource"];
+        };
         CallRecordDocumentResponse: {
             data: components["schemas"]["CallRecordResource"];
             links?: components["schemas"]["ResourceLinks"];
@@ -10133,6 +10343,21 @@ export interface components {
          */
         NotFound: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The phone system did not answer the voicemail read (`code: voicemail_source_unavailable`).
+         *     Nothing is wrong with the request: send it again after `Retry-After` seconds. We keep no copy
+         *     of a voicemail, so there is no older answer to give instead.
+         */
+        VoicemailSourceUnavailable: {
+            headers: {
+                /** @description Seconds to wait before you send the request again. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -10474,6 +10699,12 @@ export interface components {
          *     same id in every region.
          */
         TranscriptRecordingId: string;
+        /**
+         * @description The voicemail's key in its mailbox: its file name without `.wav`, the `key` member of a list
+         *     item (`vm-<call id>`). It does not change when the message is saved or deleted.
+         * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+         */
+        VoicemailKey: string;
         /**
          * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
          *     that is not a positive whole number, is refused with a 400 whose error carries
@@ -20962,6 +21193,299 @@ export interface operations {
                     "application/vnd.api+json": components["schemas"]["ErrorDocument"];
                 };
             };
+        };
+    };
+    listVoicemails: {
+        parameters: {
+            query?: {
+                /**
+                 * @description One state, or several separated by commas (`new,saved`). The words are the `state`
+                 *     values. A word outside the list is refused with a **400** that names the accepted words.
+                 *     With no value, all three.
+                 * @example new
+                 */
+                "filter[state]"?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The PBX subscriber's id. */
+                subscriber: components["parameters"]["PbxSubscriberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The mailbox's voicemails, newest first by `recordedAt`. An EMPTY `data` array is a normal
+             *     answer: the mailbox holds no message in those states.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "type": "voicemails",
+                     *           "id": "6f98cc5d-5248-5100-9967-8606e2993077:vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *           "attributes": {
+                     *             "state": "new",
+                     *             "mailbox": "101",
+                     *             "domain": "acme.example",
+                     *             "fromNumber": "+15125550100",
+                     *             "fromName": "Ada Lovelace",
+                     *             "recordedAt": "2026-12-09T15:30:12Z",
+                     *             "durationSeconds": 44,
+                     *             "forwardedFrom": null,
+                     *             "key": "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *             "transcriptStatus": "available"
+                     *           },
+                     *           "relationships": {
+                     *             "subscriber": {
+                     *               "data": {
+                     *                 "type": "subscribers",
+                     *                 "id": "6f98cc5d-5248-5100-9967-8606e2993077"
+                     *               }
+                     *             }
+                     *           },
+                     *           "links": {
+                     *             "self": "https://api.yourprovider.example/v1/pbx/subscribers/6f98cc5d-5248-5100-9967-8606e2993077/voicemails/vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VoicemailCollectionDocument"];
+                };
+            };
+            /**
+             * @description `filter[state]` names a word that is not a state, is empty or is not one value, or the
+             *     request sends another `filter[...]` key. `source.parameter` names the filter.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description No subscriber of yours has that id (`code: not_found`). A subscriber of another account
+             *     answers the same way as one that does not exist.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["VoicemailSourceUnavailable"];
+        };
+    };
+    getVoicemail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The PBX subscriber's id. */
+                subscriber: components["parameters"]["PbxSubscriberId"];
+                /**
+                 * @description The voicemail's key in its mailbox: its file name without `.wav`, the `key` member of a list
+                 *     item (`vm-<call id>`). It does not change when the message is saved or deleted.
+                 * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+                 */
+                key: components["parameters"]["VoicemailKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The voicemail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "voicemails",
+                     *         "id": "6f98cc5d-5248-5100-9967-8606e2993077:vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *         "attributes": {
+                     *           "state": "new",
+                     *           "mailbox": "101",
+                     *           "domain": "acme.example",
+                     *           "fromNumber": "+15125550100",
+                     *           "fromName": "Ada Lovelace",
+                     *           "recordedAt": "2026-12-09T15:30:12Z",
+                     *           "durationSeconds": 44,
+                     *           "forwardedFrom": null,
+                     *           "key": "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                     *           "transcriptStatus": "available",
+                     *           "contentType": "audio/wav",
+                     *           "contentUrl": "https://api.yourprovider.example/v1/pbx/subscribers/6f98cc5d-5248-5100-9967-8606e2993077/voicemails/vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76/content?domain=acme.example&expires=1796942339&user=101&signature=...",
+                     *           "segments": [
+                     *             {
+                     *               "speaker": "Speaker 1",
+                     *               "channel": 0,
+                     *               "start": 0,
+                     *               "end": 44,
+                     *               "text": "Hi, it is Ada. Please call me back about the appointment."
+                     *             }
+                     *           ]
+                     *         },
+                     *         "relationships": {
+                     *           "subscriber": {
+                     *             "data": {
+                     *               "type": "subscribers",
+                     *               "id": "6f98cc5d-5248-5100-9967-8606e2993077"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.yourprovider.example/v1/pbx/subscribers/6f98cc5d-5248-5100-9967-8606e2993077/voicemails/vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["VoicemailDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /**
+             * @description `code: not_found` — no subscriber of yours has that id. A subscriber of another account
+             *     answers the same way as one that does not exist.
+             *
+             *     `code: voicemail_not_found` — the mailbox holds no voicemail with that id now. A deleted
+             *     message stays one or two nights, then the phone system removes it.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["VoicemailSourceUnavailable"];
+        };
+    };
+    downloadVoicemail: {
+        parameters: {
+            query: {
+                /** @description Part of the signature, minted for you. Do not edit it. */
+                domain: string;
+                /** @description Part of the signature, minted for you. Do not edit it. */
+                user: string;
+                /** @description Part of the signature, minted for you. Do not edit it. */
+                expires: number;
+                /** @description Part of the signature, minted for you. Do not edit it. */
+                signature: string;
+            };
+            header?: {
+                /**
+                 * @description One byte range (RFC 9110). Anything else is ignored and the whole file is returned.
+                 * @example bytes=0-1
+                 */
+                Range?: string;
+            };
+            path: {
+                /** @description The PBX subscriber's id. */
+                subscriber: components["parameters"]["PbxSubscriberId"];
+                /**
+                 * @description The voicemail's key in its mailbox: its file name without `.wav`, the `key` member of a list
+                 *     item (`vm-<call id>`). It does not change when the message is saved or deleted.
+                 * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
+                 */
+                key: components["parameters"]["VoicemailKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole voicemail. */
+            200: {
+                headers: {
+                    /** @description Always `bytes`. */
+                    "Accept-Ranges"?: "bytes";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": string;
+                };
+            };
+            /** @description The one byte range the request asked for. */
+            206: {
+                headers: {
+                    /** @description Always `bytes`. */
+                    "Accept-Ranges"?: "bytes";
+                    /**
+                     * @description The range served and the file's full size, `bytes a-b/size`.
+                     * @example bytes 0-1/352044
+                     */
+                    "Content-Range"?: string;
+                    /** @description The number of bytes in this range. */
+                    "Content-Length"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": string;
+                };
+            };
+            /**
+             * @description The signature did not verify, or the link has expired (`Invalid signature.`). Read the
+             *     voicemail again for a fresh link.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description There is no such voicemail to serve now (`code: not_found`). Every miss answers the same
+             *     way, because this route takes no credential: the message was removed from the mailbox
+             *     after the link was minted, the phone system no longer has its file, or it refuses to
+             *     serve it. Sending the request again does not help.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The range starts at or past the end of the file. `Content-Range: bytes *\/<size>` gives
+             *     the size. The error document carries no `code`.
+             */
+            416: {
+                headers: {
+                    /**
+                     * @description `bytes *\/<size>` — the file's full size.
+                     * @example bytes *\/352044
+                     */
+                    "Content-Range"?: string;
+                    /** @description Always `bytes`. */
+                    "Accept-Ranges"?: "bytes";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            503: components["responses"]["VoicemailSourceUnavailable"];
         };
     };
     onFaxReceived: {

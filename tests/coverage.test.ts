@@ -216,6 +216,9 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   getCallRecordTranscript: "pbx.callRecords.transcript",
   requestCallRecordTranscript: "pbx.callRecords.requestTranscript",
   downloadRecording: { reason: "SIGNED", note: "pbx.callRecords.downloadRecording() follows the recording's link" },
+  listVoicemails: "pbx.voicemails.list",
+  getVoicemail: "pbx.voicemails.get",
+  downloadVoicemail: { reason: "SIGNED", note: "pbx.voicemails.download() follows the voicemail's link" },
 };
 
 // THE TWO FILES ARE READ AND PARSED ONCE, AT MODULE SCOPE, when Vitest collects this file. A parse of
@@ -303,7 +306,7 @@ describe("every API operation has a method", () => {
     const named = Object.values(COVERAGE)
       .filter((entry): entry is { reason: "SIGNED"; note: string } => typeof entry !== "string" && entry.reason === "SIGNED")
       .map((entry) => /^([a-zA-Z.]+)\(\)/.exec(entry.note)?.[1]);
-    expect(named.length).toBe(4);
+    expect(named.length).toBe(5);
     for (const method of named) {
       let target: unknown = client();
       for (const part of (method ?? "").split(".")) {

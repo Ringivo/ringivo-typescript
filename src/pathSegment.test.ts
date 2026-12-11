@@ -233,6 +233,13 @@ const CALLS: Array<[string, Call, string]> = [
     "a pbx subscriber id is required",
   ],
   ["pbx.devices.get", (r, id) => r.pbx.devices.get(id), "a pbx device id is required"],
+  ["pbx.voicemails.list", (r, id) => r.pbx.voicemails.list(id), "a pbx subscriber id is required"],
+  [
+    "pbx.voicemails.get (subscriber)",
+    (r, id) => r.pbx.voicemails.get(id, "vm-1"),
+    "a pbx subscriber id is required",
+  ],
+  ["pbx.voicemails.get (key)", (r, id) => r.pbx.voicemails.get(ID, id), "a voicemail key is required"],
 ];
 
 describe.each(CALLS)("%s", (_name, call, refusal) => {
