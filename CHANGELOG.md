@@ -2,6 +2,20 @@
 
 ## Unreleased — Added
 
+- **Voicemail: `client.pbx.voicemails`.** `list(subscriberId, { state? })`
+  reads one subscriber's mailbox, newest first, as a `VoicemailList`: not
+  paged, with `truncated` `true` when a state held more than 200 messages.
+  `state` is one word, a comma list or an array (`new`, `saved`, `deleted`).
+  `get(subscriberId, key)` reads one `Voicemail` with `contentUrl` (a signed
+  link for five minutes) and `segments` (the transcript turns).
+  `download(voicemail)` returns the `audio/wav` bytes, fetched with no
+  `Authorization` header; a voicemail with no link (a `list()` item) is
+  refused before anything is sent. The API keeps no copy, so a read can be
+  refused with a 503 `voicemail_source_unavailable` and a `Retry-After`; the
+  client sends a read again by itself. Needs `pbx-voicemails:read`. New
+  types `Voicemail`, `VoicemailList` and `ListVoicemailsOptions`, and the
+  class `PbxVoicemails`. The vendored API description now carries the three
+  voicemail operations.
 - **Verified caller IDs: `client.verifiedCallerIds`.** A number one of your
   customers does not hold here, proved by a code, so it may show as the
   customer's caller ID. `create({ customer, e164, label?,

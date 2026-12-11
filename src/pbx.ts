@@ -40,6 +40,14 @@
  * `PbxCallRequest`, so a member this package spells wrongly is a compile
  * error rather than a 422 somebody reads out of a log.
  *
+ * -- VOICEMAIL IS READ FROM THE PHONE SYSTEM, ONE MAILBOX AT A TIME ---------
+ * `client.pbx.voicemails` is the fourth collection. A voicemail lives under
+ * its subscriber, so each call names the subscriber, and the API keeps no
+ * copy: every read asks the phone system, which can answer 503
+ * `voicemail_source_unavailable`. It needs its own scope,
+ * `pbx-voicemails:read`. The two reads are spec-typed like the others; the
+ * audio is a signed link, followed without the bearer token.
+ *
  * -- THE WIRE IS camelCase HERE --------------------------------------------
  * `/v1/pbx/` attributes and filters are spelled `startedAfter`,
  * `displayName`, `includeHidden`, and the recordings and transcripts
@@ -65,6 +73,8 @@ import {
   type RawJson,
   type Recording,
   type Transcript,
+  type Voicemail,
+  type VoicemailList,
   callRecordFromResource,
   callRecordPageFromDocument,
   isRecord,
@@ -76,6 +86,8 @@ import {
   recordingsFromDocument,
   transcriptFromResource,
   transcriptsFromDocument,
+  voicemailFromResource,
+  voicemailListFromDocument,
 } from "./models.js";
 import { downloadUnauthenticated } from "./download.js";
 import { pathSegment } from "./pathSegment.js";
@@ -835,7 +847,119 @@ export class PbxDevices {
   }
 }
 
-/** The `client.pbx` namespace: the three collections and the two actions. */
+/** What `pbx.voicemails.list()` accepts. */
+export interface ListVoicemailsOptions {
+  /**
+   * Only these states: one word (`"new"`), a comma list (`"new,saved"`) or an
+   * array of words. The words are `new`, `saved` and `deleted`. A word outside
+   * them is refused with a 400 that names the accepted words. Left off, or an
+   * empty array, is all three.
+   */
+  state?: string | readonly string[];
+}
+
+/**
+ * The `client.pbx.voicemails` namespace: one subscriber's mailbox.
+ *
+ * A voicemail lives under its subscriber, so every call names the subscriber
+ * first: `list(subscriberId)`, `get(subscriberId, key)`. The subscriber's id
+ * is from `client.pbx.subscribers`.
+ *
+ * **We keep no copy.** Every read asks the phone system, so a list is what
+ * the mailbox holds now. When the phone system does not answer, the API
+ * answers **503** with `code === "voicemail_source_unavailable"` and a
+ * `Retry-After`. These are reads, so the client sends them again by itself
+ * (ADR-0001: 2 more times, waiting a `Retry-After` of 60 s or less); the last
+ * refusal is thrown as an `InternalServerError` with `retryAfter`.
+ *
+ * Needs `pbx-voicemails:read`, which a credential for one customer can hold.
+ * The download itself needs no scope: the link is the authorization.
+ */
+export class PbxVoicemails {
+  constructor(private readonly client: Ringivo) {}
+
+  /**
+   * The voicemails in one subscriber's mailbox, newest first.
+   *
+   * **NOT PAGED**: the API reads a mailbox whole, up to 200 messages in each
+   * state, and `VoicemailList.truncated` is `true` when a state held more.
+   * The items carry no audio link and no transcript turns; read one with
+   * `get()` for those. An empty `data` array is a normal answer.
+   *
+   * A subscriber that is not yours answers **404** `not_found`, the same as
+   * one that does not exist.
+   *
+   * Needs `pbx-voicemails:read`.
+   */
+  async list(
+    subscriberId: string,
+    options: ListVoicemailsOptions = {},
+    requestOptions?: RequestOptions,
+  ): Promise<VoicemailList> {
+    const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails"].GET({
+      ...callOptions(this.client, requestOptions),
+      params: {
+        path: { subscriber: idParam(subscriberId, "a pbx subscriber id is required") },
+        query: { "filter[state]": joinedList(options.state) },
+      },
+    });
+
+    return voicemailListFromDocument(isRecord(data) ? data : {});
+  }
+
+  /**
+   * Read one voicemail, with its audio link and its transcript.
+   *
+   * `key` is the `key` of a `list()` item: the file name without `.wav`. The
+   * answer carries `contentUrl` (a new five-minute link on every read;
+   * `download()` follows it) and `segments`. Every read writes an audit entry
+   * that names your credential.
+   *
+   * **A 404 says which nothing**: `code === "voicemail_not_found"` when the
+   * mailbox holds no voicemail with that key now (a deleted one stays one or
+   * two nights), `not_found` when no subscriber of yours has that id.
+   *
+   * Needs `pbx-voicemails:read`.
+   */
+  async get(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<Voicemail> {
+    const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}"].GET({
+      ...callOptions(this.client, requestOptions),
+      params: {
+        path: {
+          subscriber: idParam(subscriberId, "a pbx subscriber id is required"),
+          key: idParam(key, "a voicemail key is required"),
+        },
+      },
+    });
+
+    return voicemailFromResource(dataObject(data));
+  }
+
+  /**
+   * One voicemail's audio, `audio/wav`: follows `voicemail.contentUrl` with NO
+   * bearer token — the link is pre-signed — through the same path as
+   * `faxes.media()`. The link is followed exactly as minted and works for five
+   * minutes after the `get()` that made it.
+   *
+   * A changed or expired link is a 403 `PermissionDeniedError` (call `get()`
+   * again for a fresh one); a message that left the mailbox after the read is
+   * a 404; a 503 `voicemail_source_unavailable` is sent again, as any read.
+   *
+   * Needs nothing beyond the link: the scope was spent minting it.
+   */
+  async download(voicemail: Pick<Voicemail, "contentUrl">, requestOptions?: RequestOptions): Promise<Uint8Array> {
+    const contentUrl: unknown = voicemail.contentUrl;
+    if (typeof contentUrl !== "string" || contentUrl === "") {
+      throw new Error(
+        "this voicemail has no contentUrl, so there is nothing to download: a list() item carries " +
+          "none. Read it with pbx.voicemails.get() for a fresh link.",
+      );
+    }
+    return downloadUnauthenticated(this.client, contentUrl, requestOptions);
+  }
+}
+
+/** The `client.pbx` namespace: the four collections and the two actions. */
 export class Pbx {
   /** Your customers' call log. */
   readonly callRecords: CallRecords;
@@ -846,10 +970,14 @@ export class Pbx {
   /** The SIP registrations their phones have made. */
   readonly devices: PbxDevices;
 
+  /** One subscriber's mailbox: list, read, and download the audio. */
+  readonly voicemails: PbxVoicemails;
+
   constructor(client: Ringivo) {
     this.callRecords = new CallRecords(client);
     this.subscribers = new PbxSubscribers(client);
     this.devices = new PbxDevices(client);
+    this.voicemails = new PbxVoicemails(client);
   }
 }
 

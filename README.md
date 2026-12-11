@@ -1284,6 +1284,52 @@ lands, the status becomes `available` and `pbx.recording.created` is sent
 as usual. Poll `transcriptStatus` the same way after `requestTranscript()`: it
 moves from `requested` to `processing` to `available` or `failed`.
 
+### Voicemail
+
+```ts
+import { writeFile } from "node:fs/promises";
+
+const mailbox = await client.pbx.voicemails.list(subscriber.id, { state: "new" });
+for (const voicemail of mailbox.data) {
+  console.log(voicemail.key, voicemail.fromNumber, voicemail.recordedAt, voicemail.transcriptStatus);
+}
+
+const voicemail = await client.pbx.voicemails.get(subscriber.id, mailbox.data[0]!.key!);
+for (const segment of voicemail.segments ?? []) {
+  console.log(segment.speaker, segment.text);
+}
+await writeFile(`${voicemail.key}.wav`, await client.pbx.voicemails.download(voicemail));
+```
+
+A voicemail lives under its subscriber, so every call names the subscriber
+first; its id is from `client.pbx.subscribers`. `key` is the voicemail's file
+name without `.wav`, and it does not change when the message is saved or
+deleted. A copy that a forward put in a second mailbox has the same `key`
+there, so name a voicemail by the subscriber AND the key.
+
+**We keep no copy.** Every call reads the mailbox from the phone system, so a
+list is what the mailbox holds now. When the phone system does not answer, the
+API answers **503** with `code === "voicemail_source_unavailable"` and a
+`Retry-After`. These are reads, so the client sends them again by itself (see
+"Retries"); the last refusal is thrown as an `InternalServerError` with
+`retryAfter`.
+
+`list()` is **not paged**: a mailbox is read whole, newest first, up to 200
+messages in each state, and `mailbox.truncated` is `true` when a state held
+more. `state` is one word, a comma list or an array: `new`, `saved` and
+`deleted` (in the trash, for one or two nights); left off, all three. A list
+item has no link and no transcript turns: read one with `get()`.
+
+`get()` answers `contentUrl`, a signed link to the `audio/wav` file for five
+minutes, and `segments`, the transcript turns (an empty array unless
+`transcriptStatus` is `available`). Every read makes a new link and an audit
+entry. `download()` follows the link with **no `Authorization` header**, as
+`faxes.media()` does, so your token never travels with it. A 404 with
+`code === "voicemail_not_found"` means the mailbox holds no voicemail with that
+key now.
+
+Needs `pbx-voicemails:read`, which a credential for one customer can hold.
+
 ### Who is on the phone system, and what is registered
 
 ```ts
@@ -1896,6 +1942,9 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.pbx.callRecords.transcripts(callRecordId)` | `pbx-call-records:read` + `pbx-transcripts:read` | One `Transcript` per capture — `status: "not_requested"` or `"pending"` and every other field `null` for one with no words yet. Also NOT paginated. |
 | `client.pbx.callRecords.transcript(callRecordId, recordingId)` | `pbx-call-records:read` + `pbx-transcripts:read` | One `Transcript`, with its `segments`. A 404 `code` says whether it was not requested, is pending, or failed. |
 | `client.pbx.callRecords.requestTranscript(callRecordId, recordingId)` | `pbx-call-records:read` + `pbx-transcripts:write` | Ask for one capture's transcript. Resolves to the `pending` (202) or `ready` (200) `Transcript`. Safe to repeat. |
+| `client.pbx.voicemails.list(subscriberId, { state? })` | `pbx-voicemails:read` | One mailbox as a `VoicemailList`: `data` newest first, NOT paged, and `truncated`. `state` is one word, a comma list or an array (`new`, `saved`, `deleted`). Items have no link and no turns. |
+| `client.pbx.voicemails.get(subscriberId, key)` | `pbx-voicemails:read` | One `Voicemail`, with `contentUrl` (five minutes) and `segments`. A `NotFoundError` with `code` `voicemail_not_found` when the mailbox no longer holds it. |
+| `client.pbx.voicemails.download(voicemail)` | — (the link is signed) | The `audio/wav` bytes behind a `get()` answer's `contentUrl`, as a `Uint8Array`, fetched with no `Authorization` header. A voicemail with no link is refused before anything is sent. |
 | `client.pbx.subscribers.list({ customer?, user?, search?, kind?, hasDevices?, after?, before?, pageSize? })` | `pbx-users:read` | A `PagePromise`: one `PbxSubscriberPage` (`data`, `nextCursor`), or every item with `for await`. `user` is the exact extension; `search` is the directory box; `kind` is one word, a comma list or an array; `hasDevices` narrows to subscribers with (or without) a device. |
 | `client.pbx.subscribers.get(subscriberId)` | `pbx-users:read` | One `PbxSubscriber`. Its `createdAt`/`updatedAt` are strings, not `Date`s. |
 | `client.pbx.subscribers.call(subscriberId, { destination, callerId?, autoAnswer?, device?, idempotencyKey? })` | `pbx-calls:write` | Have that subscriber's phone place a call. Resolves to a `PbxCall` — an intent, not a call that happened. Sends an `Idempotency-Key` on every request (yours, or a fresh UUID); `idempotentReplay` says when the answer replays an earlier call. |
@@ -1955,7 +2004,7 @@ Every method below also takes a last, optional `RequestOptions` argument
 `OutboundMessageMediaItem`, `PbxCall`,
 `PbxDevice`, `PbxDevicePage`, `PbxNumber`, `PbxSubscriber`, `PbxSubscriberPage`, `PortOrder`, `Recording`,
 `SipTrunk`, `SipTrunkAddress`, `SipTrunkDestination`, `Tenant`, `ZtpDevice`,
-`Transcript`, `TranscriptChannel`, `TranscriptSegment`, `WebhookDelivery`, `WebhookDeliveryPage`, `WebhookEndpoint`,
+`Transcript`, `TranscriptChannel`, `TranscriptSegment`, `Voicemail`, `VoicemailList`, `WebhookDelivery`, `WebhookDeliveryPage`, `WebhookEndpoint`,
 `WebhookEndpointPage`, `WebhookTestDelivery` and `WebhookTestDeliveryPage` are frozen plain objects, and each keeps the JSON it was
 built from in `.raw` — so a member the API adds after this release reaches
 you without a new SDK. A member the API did not send reads `null`.
