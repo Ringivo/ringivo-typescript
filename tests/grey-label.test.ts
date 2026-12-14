@@ -21,6 +21,7 @@
  * and it fails on the next `scripts/generate.sh` run that pulls a branded
  * string out of a spec.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -190,5 +191,64 @@ describe("the published tarball", () => {
       // @ts-expect-error baseUrl has no default, so omitting it must not typecheck
       () => new Ringivo(rest),
     ).toThrow("baseUrl is required");
+  });
+});
+
+// npm decides what the tarball holds (`files`, plus the README, the LICENSE
+// and package.json, which it always adds), so this asks npm, not a guess.
+function packedFiles(): string[] {
+  const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const [pack] = JSON.parse(out) as { files: { path: string }[] }[];
+  return (pack?.files ?? []).map((file) => file.path);
+}
+
+describe("every file npm packs", () => {
+  // One `npm pack --dry-run`: a subprocess, slow on a loaded runner, so a
+  // generous hang guard, not a speed bound.
+  it("names no platform brand, provider host or vendor", { timeout: 120_000 }, () => {
+    const files = packedFiles();
+
+    // The DENOMINATOR, named: the files a reader of the package sees first.
+    // dist/ must be built (`npm run build`) for its files to be packed.
+    expect(files).toEqual(
+      expect.arrayContaining(["package.json", "README.md", "LICENSE", "dist/index.js", "dist/index.d.ts"]),
+    );
+
+    const offenders = Object.fromEntries(
+      files
+        .map((path) => [path, forbiddenIn(readFileSync(join(ROOT, path), "utf8"))] as const)
+        .filter(([, found]) => found.length > 0),
+    );
+
+    expect(offenders, `a packed file of ${files.length} names a forbidden brand, host or vendor`).toEqual({});
+  });
+});
+
+describe("the spec neutralizer (scripts/neutralize-spec.mjs)", () => {
+  it("takes every spelling of the platform's name out, keeps the sense, and changes nothing on a second run", async () => {
+    // @ts-expect-error a plain .mjs script with no declarations
+    const { neutralize } = (await import("../scripts/neutralize-spec.mjs")) as { neutralize: (text: string) => string };
+    const name = rot13("Gryvzngvp");
+    const text = [
+      `connected to ${name} over SIP. ${name} support can revoke it.`,
+      `calls go to the ${name} emergency carrier; entries: [trunk-1, ${name.toLowerCase()}]`,
+      `A name starting\n  \`X-${name}\` (any case) is refused; a token may not name \`X-${name}-*\`.`,
+      `a pattern starting \`X-${name.toUpperCase()}\` is refused`,
+    ].join("\n");
+
+    const once = neutralize(text);
+
+    expect(forbiddenIn(once)).toEqual([]);
+    expect(once).toContain("connected to the platform over SIP");
+    expect(once).toContain("your provider's support can revoke");
+    expect(once).toContain("go to the platform emergency carrier; entries: [trunk-1, platform]");
+    expect(once).toContain("A name starting\n  with your provider's reserved prefix (any case)");
+    expect(once).toContain("may not name a header with that prefix.");
+    expect(once).toContain("starting with your provider's reserved prefix is refused");
+    expect(neutralize(once)).toBe(once);
   });
 });

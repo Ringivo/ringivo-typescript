@@ -28,6 +28,12 @@ if [[ ! -f "${SPEC_PATH}" ]]; then
   exit 1
 fi
 
+# GREY LABEL FIRST. The spec sync runs this script right after it copies the
+# upstream description in, and the generated declarations carry its prose
+# into dist/: take the platform's own name out before anything reads it (see
+# the script's header; tests/grey-label.test.ts holds the result).
+node scripts/neutralize-spec.mjs "${SPEC_PATH}"
+
 mkdir -p "$(dirname "${DEST}")"
 
 npx --no-install openapi-typescript "${SPEC_PATH}" -o "${DEST}"
