@@ -3,11 +3,13 @@
  *
  * - **A create carries an `Idempotency-Key`** (a trunk is charged monthly),
  *   the same one on its resend, and only the members named, plus the
- *   spec's `active` default.
+ *   spec's `active` default. The other spec defaults (`dedicatedAddresses`,
+ *   `transport`, `skipCertificateCheck`) are NOT spelled: the API refuses
+ *   `skipCertificateCheck` on an inbound trunk even when it is `false`.
  * - **An update is sparse**: `null` is sent as `null` (it clears), and
  *   `undefined` is not sent at all.
  * - **The model reads the nested members**: addresses, peers, sources,
- *   headers and the monthly charge.
+ *   headers, and the trunk-wide transport and address mode.
  */
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -48,11 +50,15 @@ const OUTBOUND = {
     name: "Example carrier",
     direction: "outbound",
     label: "r-7k2m9q4x1c",
+    hostname: "r-7k2m9q4x1c.byot.example",
+    dedicatedAddresses: true,
+    transport: "tls",
+    skipCertificateCheck: true,
     addresses: [
       { region: "us-east", address: "192.0.2.10" },
       { region: "us-west", address: "192.0.2.20" },
     ],
-    peers: [{ host: "sip.carrier.example", port: 5060, transport: "tcp" }],
+    peers: [{ host: "sip.carrier.example", port: 5061 }],
     sources: [],
     calledNumberFormat: "+e164",
     callingNumberFormat: "e164",
@@ -61,7 +67,6 @@ const OUTBOUND = {
     relayHeaders: ["X-Account-*"],
     staticHeaders: { "X-Caller-Id-Restricted": "{P-Asserted-Identity}" },
     active: true,
-    monthlyCharge: { amount: "200.00", currency: "USD" },
     createdAt: "2026-12-01T10:00:00.000000Z",
     updatedAt: "2026-12-02T10:00:00.000000Z",
   },
@@ -85,12 +90,15 @@ describe("byotTrunks", () => {
       ["us-east", "192.0.2.10"],
       ["us-west", "192.0.2.20"],
     ]);
-    expect(trunk?.peers?.[0]).toMatchObject({ host: "sip.carrier.example", port: 5060, transport: "tcp" });
+    expect(trunk?.peers?.[0]).toMatchObject({ host: "sip.carrier.example", port: 5061 });
+    expect(trunk?.hostname).toBe("r-7k2m9q4x1c.byot.example");
+    expect(trunk?.dedicatedAddresses).toBe(true);
+    expect(trunk?.transport).toBe("tls");
+    expect(trunk?.skipCertificateCheck).toBe(true);
     expect(trunk?.sources).toEqual([]);
     expect(trunk?.staticHeaders).toEqual({ "X-Caller-Id-Restricted": "{P-Asserted-Identity}" });
     expect(trunk?.relayHeaders).toEqual(["X-Account-*"]);
     expect(trunk?.hasPassword).toBe(true);
-    expect(trunk?.monthlyCharge).toMatchObject({ amount: "200.00", currency: "USD" });
     expect(trunk?.updatedAt).toEqual(new Date("2026-12-02T10:00:00Z"));
   });
 
@@ -109,7 +117,10 @@ describe("byotTrunks", () => {
     const trunk = await client().byotTrunks.create({
       name: "Example carrier",
       direction: "outbound",
-      peers: [{ host: "sip.carrier.example", transport: "tcp" }],
+      dedicatedAddresses: true,
+      transport: "tls",
+      skipCertificateCheck: false,
+      peers: [{ host: "sip.carrier.example", port: 5061 }],
       calledNumberFormat: "+e164",
     });
 
@@ -120,7 +131,10 @@ describe("byotTrunks", () => {
         attributes: {
           name: "Example carrier",
           direction: "outbound",
-          peers: [{ host: "sip.carrier.example", transport: "tcp" }],
+          dedicatedAddresses: true,
+          transport: "tls",
+          skipCertificateCheck: false,
+          peers: [{ host: "sip.carrier.example", port: 5061 }],
           calledNumberFormat: "+e164",
           active: true,
         },
@@ -151,12 +165,27 @@ describe("byotTrunks", () => {
     });
 
     expect(calls.last.request.headers.get("idempotency-key")).toBe("trunk-inbound-1");
+    // No `skipCertificateCheck`, `dedicatedAddresses` or `transport`: none was named.
     expect(JSON.parse(calls.last.body).data.attributes).toEqual({
       name: "Example carrier inbound",
       direction: "inbound",
       sources: ["198.51.100.0/28", "198.51.100.77"],
       active: false,
     });
+  });
+
+  it("reads a trunk on the shared addresses with no addresses of its own", async () => {
+    const shared = {
+      ...OUTBOUND,
+      attributes: { ...OUTBOUND.attributes, dedicatedAddresses: false, transport: "udp", addresses: null },
+    };
+    server.use(http.get(ITEM_URL, () => HttpResponse.json({ data: shared })));
+
+    const trunk = await client().byotTrunks.get(TRUNK_ID);
+
+    expect(trunk.dedicatedAddresses).toBe(false);
+    expect(trunk.addresses).toBeNull();
+    expect(trunk.transport).toBe("udp");
   });
 
   it("updates sparsely: null clears, undefined is not sent, and an empty update is refused", async () => {
@@ -168,10 +197,10 @@ describe("byotTrunks", () => {
       }),
     );
 
-    await client().byotTrunks.update(TRUNK_ID, { username: null, active: false });
+    await client().byotTrunks.update(TRUNK_ID, { username: null, active: false, transport: "tcp" });
 
     expect(JSON.parse(calls.last.body)).toEqual({
-      data: { type: "byot-trunks", id: TRUNK_ID, attributes: { username: null, active: false } },
+      data: { type: "byot-trunks", id: TRUNK_ID, attributes: { username: null, active: false, transport: "tcp" } },
     });
     await expect(client().byotTrunks.update(TRUNK_ID, {})).rejects.toThrow(/at least one field/);
     expect(calls.count).toBe(1);

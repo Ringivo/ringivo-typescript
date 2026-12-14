@@ -230,7 +230,6 @@ export type {
   Tenant,
   ZtpDevice,
   EmergencyRoute,
-  MonthlyCharge,
   OutboundRoute,
   OutboundRouteCheck,
   OutboundRouteCheckEntry,
