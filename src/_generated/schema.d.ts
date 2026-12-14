@@ -97,7 +97,7 @@ export interface paths {
          *     section 3.2, and gets that same answer.
          *
          *     Your tenant ID is at the top of the API credentials page in the portal, with a copy button
-         *     (**Settings › API credentials** for a reseller; **Your workspace › API credentials** for
+         *     (**Settings › API credentials** for a reseller; **Administer <company> › API credentials** for
          *     a customer, which also shows the customer ID).
          *
          *     **This endpoint used to infer the tenant when your client held exactly one active grant, and
@@ -338,6 +338,15 @@ export interface paths {
          * @description Asymmetric on purpose: the **media is purged immediately** and the metadata row is retired
          *     as the evidence that a transmission happened. A soft delete that left the images in place
          *     would be a deletion in name only.
+         *
+         *     Two states refuse a delete with a 409, and nothing is purged then. An outbound fax that waits
+         *     to send is `fax_cancel_first`: cancel it first (`POST /v1/faxes/{fax}/cancel`). A fax with a
+         *     call up is `fax_on_call`, also after it was cancelled, because the result of that call must
+         *     still find its fax: send the same request again when the call ends. A try whose end never
+         *     arrives (a fax cell lost the call) counts as a call for 85 minutes from its dispatch, then
+         *     no longer. If the fax then waits for its next try, the answer is `fax_cancel_first`. An
+         *     `archived: true` on a fax already archived changes nothing and is not refused. The console's fax pages
+         *     refuse the same faxes with the same sentences.
          */
         delete: operations["deleteFax"];
         options?: never;
@@ -352,6 +361,11 @@ export interface paths {
          *     `tags` is replaced wholesale, never merged: sending `{"clinic":"north"}` means the tags ARE
          *     that. `read` is idempotent — marking an already-read fax read again does not move when it
          *     was first read.
+         *
+         *     `archived: true` on an outbound fax that waits to send (it has not ended) is refused with a
+         *     409 `fax_cancel_first`: cancel it first (`POST /v1/faxes/{fax}/cancel`). The console's fax
+         *     pages refuse the same fax with the same sentence. `archived: false`, `read` and `tags` are
+         *     allowed on every fax.
          */
         patch: operations["updateFax"];
         trace?: never;
@@ -490,14 +504,23 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a fax before the far end answers
+         * Cancel a fax that has not ended
          * @description A decision recorded against a call that may already be up — which is why it is a verb and
          *     not `PATCH {status: "cancelled"}`. **200 and not 202**: the decision is complete when this
          *     returns, and no later result undoes it.
          *
-         *     Once the far end has answered, or the fax has already finished, it cannot be cancelled:
-         *     that is a 409 whose `meta.reason` is `answered` or `terminal`. This refusal carries **no
-         *     `code` member** — the status is the contract.
+         *     A fax that has not ended is cancelled at any moment: queued, being rendered, between two
+         *     calls, or with a call up, ringing or answered (since 2026-12-13; before, a call up after an
+         *     answer was a 409 with `meta.reason: answered`). **A call that is up is hung up**: the fax cell
+         *     that holds the call ends it when it gets the console's message — within seconds, or within
+         *     about a minute when another region answered this request. A call that the cell has not placed
+         *     yet is not placed. How much of the document reached the other machine before the hang-up is
+         *     not known, so some pages may already be sent, and an earlier answered call may have sent pages
+         *     too. The fax stays `cancelled` whatever that call's result is, and the call is still recorded
+         *     on its attempt (`GET /v1/faxes/{fax}?include=attempts`). No more calls are made.
+         *
+         *     Once the fax has finished it cannot be cancelled: that is a 409 whose `meta.reason` is
+         *     `terminal`. This refusal carries **no `code` member** — the status is the contract.
          */
         post: operations["cancelFax"];
         delete?: never;
@@ -1582,6 +1605,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teams-trunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams trunks
+         * @description Your customers' Teams trunks, also those being set up or removed. Newest first. Filter by
+         *     `teamsConnection`.
+         */
+        get: operations["listTeamsTrunks"];
+        put?: never;
+        /**
+         * Add a Teams trunk
+         * @description Adds a Teams trunk to the customer's Teams connection. It answers **202** with
+         *     `status: setting_up`: the setup runs after the answer. Read the trunk until `status` is
+         *     `ready`.
+         *
+         *     - `name` is yours, for your reference; another trunk of the customer with the same name is a
+         *       **422** `validation_failed` on `name`.
+         *     - `emergencyNumber` is one of the customer's numbers with an E911 address, or `null` for the
+         *       caller ID of each call. Another number is a **422** `validation_failed` on `emergencyNumber`.
+         *     - A Teams connection that is not `ready` is a **409** `teams_trunk_refused`.
+         *     - A Teams connection that is not yours answers **404**.
+         *     - **Limit:** 30 requests a minute for each credential or person of your account. The next one
+         *       answers **429** with `Retry-After`.
+         */
+        post: operations["createTeamsTrunk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-trunks/{teamsTrunk}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk's `id`. */
+                teamsTrunk: components["parameters"]["TeamsTrunkId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a Teams trunk
+         * @description Read it to see its `status`. A Teams trunk of another account, or one whose removal is done,
+         *     answers **404**.
+         */
+        get: operations["getTeamsTrunk"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Teams trunk
+         * @description Removes the Teams trunk and its Teams users. It answers **202** with `status: removing`: at
+         *     once the trunk stops taking calls and its numbers return to no route; the rest runs after the
+         *     answer, and the trunk is gone when it is done (then a read answers **404**). It is never
+         *     refused because of the state of the Teams connection. If the removal was not queued, the answer
+         *     is **503** `teams_trunk_removal_not_queued`: send the same request again. A second request for a
+         *     trunk that is `removing` starts the removal again.
+         */
+        delete: operations["deleteTeamsTrunk"];
+        options?: never;
+        head?: never;
+        /**
+         * Set a Teams trunk's emergency caller ID
+         * @description Sets `emergencyNumber`, the one member you can change: one of the customer's numbers with an
+         *     E911 address, or `null` for the caller ID of each call (a 911 call from a number with no E911
+         *     address is an unregistered 911 call, and each one costs a fee). Any other member is a **422**
+         *     `validation_failed`: to change anything else, remove the trunk and add it again. A trunk being
+         *     removed is a **409** `teams_trunk_refused`.
+         */
+        patch: operations["updateTeamsTrunk"];
+        trace?: never;
+    };
+    "/v1/teams-trunk-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams trunk users
+         * @description The Teams users and resource accounts on your customers' Teams trunks, also those being set up
+         *     or removed. Newest first. Filter by `customer` or `teamsTrunk`.
+         */
+        get: operations["listTeamsTrunkUsers"];
+        put?: never;
+        /**
+         * Add a Teams user to a Teams trunk
+         * @description Adds a Teams user or a resource account to the trunk. It answers **202** with
+         *     `status: setting_up`: the work runs after the answer. Read it until `status` is `ready`.
+         *
+         *     - The Teams user or resource account must be one that can get phone calls in Teams. Another is
+         *       a **422** `validation_failed` on `teamsUser`.
+         *     - `kind` must fit it: `person` for a person, `auto_attendant` or `call_queue` for a resource
+         *       account. Another is a **422** `validation_failed` on `kind`.
+         *     - Each number must be one of the customer's numbers that routes nowhere else, and no number may
+         *       be named twice. Another is a **422** `validation_failed` on its member.
+         *     - A Teams user on a trunk already, or being removed from one, is a **409**
+         *       `teams_trunk_user_exists`.
+         *     - A trunk or a connection that is not `ready`, or a trunk being removed, is a **409**
+         *       `teams_trunk_refused`.
+         *     - When the list of Teams users cannot be read from Microsoft just now, the answer is **503**
+         *       `teams_users_unavailable`: send the same request again later.
+         *     - A Teams trunk that is not yours answers **404**.
+         *     - **Limit:** 30 requests a minute for each credential or person of your account. The next one
+         *       answers **429** with `Retry-After`.
+         */
+        post: operations["createTeamsTrunkUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-trunk-users/{teamsTrunkUser}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk user's `id`. */
+                teamsTrunkUser: components["parameters"]["TeamsTrunkUserId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a Teams trunk user
+         * @description Read it to see its `status`. A Teams trunk user of another account, or one whose removal is
+         *     done, answers **404**.
+         */
+        get: operations["getTeamsTrunkUser"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Teams user from its Teams trunk
+         * @description Removes the Teams user or resource account from its trunk. It answers **202** with
+         *     `status: removing`: at once its numbers return to no route; the rest runs after the answer, and
+         *     it is gone when the removal is done (then a read answers **404**). It is never refused because
+         *     of the state of the Teams connection. If the removal was not queued, the answer is **503**
+         *     `teams_trunk_removal_not_queued`: send the same request again.
+         */
+        delete: operations["deleteTeamsTrunkUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/byot-trunks": {
         parameters: {
             query?: never;
@@ -1598,20 +1772,25 @@ export interface paths {
         put?: never;
         /**
          * Make a BYOT trunk
-         * @description Makes the trunk and gives it two addresses of its own, one in each region. The monthly
-         *     charge starts now. `direction` cannot change later.
+         * @description Makes the trunk, on the shared addresses of its direction, or with two addresses of its own,
+         *     one in each region (`dedicatedAddresses: true`).
+         *     `direction` and `dedicatedAddresses` cannot change later. The trunk's name, `hostname`, is
+         *     `<label>.byot.signlar.com`.
          *
-         *     An outbound trunk needs `peers`; an inbound trunk needs `sources`. A member of the other
-         *     direction is refused: `peers`, `username`, `password` and the header lists are for
-         *     outbound trunks, and `sources` is for inbound trunks.
+         *     An outbound trunk needs `peers`, and on the shared addresses a `username` and a `password`;
+         *     an inbound trunk needs `sources`, and may ask its carrier for digest authentication with a
+         *     `username` and a `password`. A member of the other direction is refused: `peers` and the
+         *     header lists are for outbound trunks, and `sources` is for inbound trunks.
          *
          *     Refused with 422 (`validation_failed`, the member in `source.pointer`): a peer or source in
          *     a private range or one of ours, a peer name under one of our domains, a source wider than
-         *     `/24` or with host bits set, a header list outside its grammar, a password with no
-         *     username, or a member of the other direction. Refused with 422 `byot_trunk_limit_reached`
+         *     `/18` or with host bits set, a header list outside its grammar, a username with no
+         *     password or a password with no username, a transport or a shared address that our edges
+         *     of that direction do not offer, or a member of the other direction. Refused with 422 `byot_trunk_limit_reached`
          *     on your 21st trunk of either direction (`meta.limit`). Refused with 409
-         *     `byot_addresses_exhausted` when no address of the trunk's direction is free: nothing was
-         *     made and nothing is charged; contact support.
+         *     `byot_addresses_exhausted` when no dedicated address of the trunk's direction is free:
+         *     nothing was made; contact support. Refused with 503 `byot_trunk_writes_paused` while the
+         *     console is being updated: nothing was made; try again in a few minutes.
          *     A peer given as a DNS name must resolve: each of its A records is checked as an address
          *     is, when you save. Refused with 503 `byot_trunk_passwords_unavailable` when a password
          *     cannot be stored on our side: nothing was made; save without a password, or contact
@@ -1640,8 +1819,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a BYOT trunk
-         * @description The trunk stops sending calls at once, its monthly charge ends, and its two addresses go
-         *     back to the pool at once. Refused with 409 while a route names it (`byot_trunk_in_route`,
+         * @description The trunk stops sending calls at once, and a trunk with dedicated addresses gives its two
+         *     addresses back to the pool at once. Refused with 409 while a route names it (`byot_trunk_in_route`,
          *     `meta.routes` the count: change those routes first), and while your emergency route names
          *     it (`byot_trunk_in_emergency_route`). Refused with 403
          *     (`byot_trunk_staff_managed`) on a trunk that support manages.
@@ -1652,11 +1831,14 @@ export interface paths {
         /**
          * Change a BYOT trunk
          * @description Send only the members you change. A list you send replaces the stored list (`peers` of an
-         *     outbound trunk, `sources` of an inbound one). Send `password: null` to remove the password,
-         *     and `username: null` to remove both. `direction`, `label` and `addresses` cannot change.
-         *     The same refusals as on create, and 403 (`byot_trunk_staff_managed`) on a trunk that
-         *     support manages. `active: false` is refused with 409 (`byot_trunk_in_emergency_route`)
-         *     while your emergency route names the trunk.
+         *     outbound trunk, `sources` of an inbound one). A username and a password go together:
+         *     `username: null` removes both, and `password: null` alone is refused. `direction`, `label`,
+         *     `dedicatedAddresses` and `addresses` cannot change. The same refusals as on create, and 403
+         *     (`byot_trunk_staff_managed`) on a trunk that support manages. `active: false` is refused
+         *     with 409 (`byot_trunk_in_emergency_route`) while your emergency route names the trunk. A
+         *     change of `transport`, or of an inbound trunk's `username` or `password`, answers 503
+         *     `byot_trunk_writes_paused` while the console is being updated: nothing was changed; try
+         *     again in a few minutes.
          */
         patch: operations["updateByotTrunk"];
         trace?: never;
@@ -1678,20 +1860,26 @@ export interface paths {
          * Replace all your prefix routes
          * @description Replaces every route that has a prefix with the list you send, in one step, so your own
          *     system can keep the routes in step with it. The default route is not touched. A route you do
-         *     not send is deleted; one you send with the same entries and note is left as it is. A route
-         *     that leaves `note` out keeps its stored note. The whole list is checked first: one refusal
-         *     (422, `source.pointer` names the item, such as `/data/3/attributes/prefix`) changes nothing.
-         *     At most 5,000 routes (`outbound_route_limit_reached`); a prefix may appear once.
+         *     not send is deleted; one you send with the same entries, note and status is left as it is. A
+         *     route that leaves `note` out keeps its stored note, and one that leaves `active` out keeps its
+         *     stored status (a new route is enabled). The whole list is checked first: one refusal (422,
+         *     `source.pointer` names the item, such as `/data/3/attributes/prefix`) changes nothing. A
+         *     prefix may appear once. One call adds, changes and deletes at most 5,000 routes (routes sent
+         *     unchanged do not count): more answers 422 `outbound_routes_replace_too_large` with
+         *     `meta.limit` and `source.pointer` `/data`, and changes nothing. You may hold any number of
+         *     routes. Every call must still list every route to keep (a route left out is deleted), so make
+         *     a larger change in steps of at most 5,000 differences, or add, change and delete routes one at
+         *     a time with `POST`, `PATCH` and `DELETE`.
          */
         put: operations["replaceOutboundRoutes"];
         /**
          * Add a route
          * @description Refused with 422 (`validation_failed`, the member in `source.pointer`): a prefix that is not
          *     empty or 1 to 15 digits starting 1 to 9; `911`, `933` or an N11 code; an entry that is not
-         *     one of your outbound trunks or `telimatic`; the same entry twice; no entry, or more than 4.
-         *     Refused with 422 `outbound_route_limit_reached` on your 5,001st route with a prefix
-         *     (`meta.limit`; the default route is not counted). Refused with 409 `outbound_route_exists`
-         *     when a route with this prefix exists.
+         *     one of your outbound trunks or `platform`; the same entry twice; no entry, or more than 4;
+         *     `active` that is not a boolean, or `active: false` on the default route (it cannot be
+         *     disabled). Refused with 409 `outbound_route_exists` when a route with this prefix exists. You
+         *     may have any number of routes. A route is enabled when you leave `active` out.
          */
         post: operations["createOutboundRoute"];
         delete?: never;
@@ -1722,9 +1910,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change a route's entries or note
+         * Change a route's entries, note or status
          * @description A member you do not send is left as it is. The prefix cannot change (422); delete the route
-         *     and add a new one. The same refusals as on create.
+         *     and add a new one. `active: false` disables the route: it takes no calls, and its calls take
+         *     a shorter route or the default. The same refusals as on create.
          */
         patch: operations["updateOutboundRoute"];
         trace?: never;
@@ -1742,9 +1931,12 @@ export interface paths {
          * Which route a number takes
          * @description Changes nothing. Answers with the route a call to the number takes now, as our edges look
          *     it up: the longest prefix of the number whose route has an entry the platform can use, then
-         *     the default route. Each of the route's entries says whether it is tried now (`active`). With
-         *     no route, the call goes to `telimatic` and `prefix` is `null`. `911`, `933` and the N11
-         *     codes never use a route (422).
+         *     the default route. A disabled route is passed over. Each of the route's entries says whether
+         *     it is tried now (`active`). With no route, the call goes to `platform` and `prefix` is
+         *     `null`. Send the digits only: 1 to 15 digits, country code first, with no `+` and no spaces
+         *     (422 otherwise). `911` and `933` answer with your emergency route (`emergency: true`, and the
+         *     entries of `/v1/outbound-routes/emergency`, or the `platform` emergency carrier when you
+         *     have none). The other N11 codes never use a route (422).
          */
         post: operations["checkOutboundRoute"];
         delete?: never;
@@ -1763,8 +1955,8 @@ export interface paths {
         /**
          * Read your emergency route
          * @description Your emergency route says where your 911 and 933 calls go: up to 4 entries, tried in order,
-         *     each one of your outbound trunks or `telimatic` (the Telimatic emergency carrier). `data` is
-         *     `null` when you have none: your 911 and 933 calls then go to the Telimatic emergency
+         *     each one of your outbound trunks or `platform` (the platform's emergency carrier). `data` is
+         *     `null` when you have none: your 911 and 933 calls then go to the platform's emergency
          *     carrier.
          */
         get: operations["getEmergencyRoute"];
@@ -1772,7 +1964,7 @@ export interface paths {
          * Set your emergency route
          * @description Sets the whole emergency route: send both `entries` and `callerFormat`. A 911 or 933 call
          *     tries the entries in order. A trunk that refuses or does not answer passes the call to the
-         *     next entry. `telimatic` is the Telimatic emergency carrier, and it is used only when you list
+         *     next entry. `platform` is the platform's emergency carrier, and it is used only when you list
          *     it. Each trunk entry must be one of your ACTIVE outbound trunks; while it is listed it can be
          *     neither deleted nor made inactive (409 `byot_trunk_in_emergency_route`). A trunk entry sends
          *     the caller as `e164` (`+16295550100`) or `digits` (`16295550100`).
@@ -1781,7 +1973,7 @@ export interface paths {
         post?: never;
         /**
          * Remove your emergency route
-         * @description Your 911 and 933 calls then go to the Telimatic emergency carrier. Answers 204 also when
+         * @description Your 911 and 933 calls then go to the platform's emergency carrier. Answers 204 also when
          *     you have no emergency route.
          */
         delete: operations["deleteEmergencyRoute"];
@@ -1870,10 +2062,24 @@ export interface paths {
          * @description The customer can no longer show the number. Its SIP trunks stop in less than 2 minutes,
          *     and the number goes out of the caller ID list of the customer's phone system.
          *
+         *     **A caller ID that is the only reason for an E911 address of your customer is not
+         *     removed.** That is: your customer has an E911 address for the number (in any state, also one
+         *     that is not active yet), does not have the number as one of its phone numbers, and the number
+         *     is in no open port-in order of yours. The answer is a **409** `caller_id_has_e911_address`.
+         *     Delete the E911 address of the number on the customer's Emergency addresses page in the
+         *     portal first, then send the delete again. When the customer has the number, or the number is
+         *     in an open port-in order, the caller ID is removed and the E911 address stays.
+         *
          *     **A caller ID that phone-system users still show is not removed.** The answer is a **409**
          *     `caller_id_in_use`, and `meta.subscriberCount` says how many users show it. Change the
          *     caller ID of those users in the phone system first, then send the delete again.
          *     `GET /v1/verified-caller-ids/{verifiedCallerId}/subscribers` lists them.
+         *
+         *     **A caller ID whose number a SIP trunk of the customer uses as its emergency caller ID is not
+         *     removed** either, also when the trunk names the customer's own phone number of those digits.
+         *     The answer is a **409** `caller_id_in_use` with `meta.trunkCount`, and `detail` names the
+         *     trunks. Set a different emergency caller ID on those trunks first (the attribute
+         *     `emergencyCallerId` on `/v1/sip-trunks/{id}`). This answer comes before the two above.
          *
          *     To find the users, this request reads the console's own copy of the phone system's users.
          *     If that copy cannot be read, the answer is a **503**, nothing is removed, and you can send
@@ -2023,6 +2229,201 @@ export interface paths {
          */
         post: operations["verifyVerifiedCallerId"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams connections
+         * @description One row for each customer that has Teams calling on, or is setting it up. Newest first.
+         *     Filter by `customer` to read one customer's connection, or by `status`.
+         */
+        get: operations["listTeamsConnections"];
+        put?: never;
+        /**
+         * Turn on Teams calling for a customer
+         * @description Starts the setup for one customer. It answers **202** with the connection and
+         *     `status: setting_up`: the work runs after the answer. Read the connection until `status` is
+         *     `waiting_for_admin`, then send the consent link.
+         *
+         *     - A customer that has a connection already answers **409** `teams_connection_exists`, with
+         *       the connection's `id` in `meta.teamsConnection`. Do not send the request again to start a
+         *       step that stopped: support starts it again.
+         *     - When Teams calling is not available on this platform yet, the answer is **403**
+         *       `teams_not_available`, and nothing is written.
+         *     - A customer that is not yours answers **404**.
+         *     - **Limit:** 30 requests a minute for each credential or person of your account. The next one
+         *       answers **429** with `Retry-After`.
+         */
+        post: operations["createTeamsConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-connections/{teamsConnection}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams connection's `id`. */
+                teamsConnection: components["parameters"]["TeamsConnectionId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a Teams connection
+         * @description Read it to see its `status`. A connection of another account answers **404**, not 403: the
+         *     same answer that an id that names nothing gives.
+         */
+        get: operations["getTeamsConnection"];
+        put?: never;
+        post?: never;
+        /**
+         * Turn off Teams calling for a customer
+         * @description Turn off Teams calling for the customer of this connection. It answers **202** with
+         *     `status: removing`: the work runs after the answer, and the connection answers **404** once
+         *     it is done. Send it again for a connection that is `removing` and it answers **202** again.
+         *
+         *     - While a Teams trunk or a Teams user of the customer is not being removed, it answers
+         *       **409** `teams_connection_in_use`, and `meta` counts them (`trunks`, `users`). Nothing
+         *       changes. Remove them first.
+         *     - If it answers **503** `teams_removal_not_queued`, the connection is `removing`, but its
+         *       work did not start. Send the same request again.
+         *
+         *     Some settings stay in the customer's Microsoft 365: the customer's Teams page in your console
+         *     lists them for its Microsoft admin.
+         */
+        delete: operations["deleteTeamsConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-connections/{teamsConnection}/consent-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams connection's `id`. */
+                teamsConnection: components["parameters"]["TeamsConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email the consent link to the Microsoft admin
+         * @description Sends the customer's Microsoft admin an email in your brand, from your sending address. The
+         *     email holds a link that is good for 7 days. A new link stops every older link of the
+         *     connection. The link opens a page on your own host, where the admin signs in with Microsoft
+         *     and approves the permissions. If the admin closes the page, the same link continues at the
+         *     first step that is not done. Only the admin gets the email.
+         *
+         *     It answers **202** with the connection: the email is queued.
+         *
+         *     Allowed while `status` is `waiting_for_admin` or `granting_consent`. Else the answer is
+         *     **409** `teams_connection_not_waiting`.
+         *
+         *     **`Idempotency-Key` is required,** because a second request stops the first link and sends
+         *     the admin a second email. If you did not get the answer, send the same request with the
+         *     same key: you get the first answer again, marked `Idempotent-Replay: true`, and no second
+         *     email is sent.
+         *
+         *     - **No key** is a **400** `idempotency_key_required`; nothing is sent.
+         *     - **The same key with a different body** is a **422** `idempotency_key_reused`.
+         *     - **The same key while the first request still runs** waits up to 15 seconds, then answers
+         *       **409** `idempotency_key_in_use` with `Retry-After`. Retry with the SAME key.
+         *     - **Only a 202 is kept.** A refused request stores nothing, so the same key may be sent
+         *       again.
+         *
+         *     **Limit:** 6 requests a minute for each credential or person of your account, because each one
+         *     emails a real person. The next one answers **429** with `Retry-After`.
+         *
+         *     The body is flat JSON.
+         */
+        post: operations["sendTeamsConsentLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-pbx-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Teams PBX users
+         * @description Your customers' Teams users that have an extension, or that are being set up or removed.
+         *     Newest first. Filter by `customer`, `teamsConnection` or `status`.
+         */
+        get: operations["listTeamsPbxUsers"];
+        put?: never;
+        /**
+         * Connect a Teams user to an extension
+         * @description Connects the Teams user to the extension. It answers **202** with `status: setting_up`: the
+         *     work runs after the answer. Read the Teams PBX user until `status` is `ready`.
+         *
+         *     - The Teams user must be one that can get phone calls in Teams. Another is a **422**
+         *       `validation_failed` on `teamsUser`.
+         *     - The extension must be a person of the customer's phone system with a number: its direct
+         *       number, or the main number of the phone system. Another is a **422** `validation_failed` on
+         *       `extension`.
+         *     - A Teams user that has an extension, or an extension that has a Teams user, is a **409**
+         *       `teams_pbx_user_exists`, on the member it is about.
+         *     - A Teams connection that is not `ready` is a **409** `teams_connection_not_ready`.
+         *     - A Teams connection that is not yours answers **404**.
+         *     - **Limit:** 30 requests a minute for each credential or person of your account. The next one
+         *       answers **429** with `Retry-After`.
+         */
+        post: operations["createTeamsPbxUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams-pbx-users/{teamsPbxUser}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams PBX user's `id`. */
+                teamsPbxUser: components["parameters"]["TeamsPbxUserId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a Teams PBX user
+         * @description Read it to see its `status`. A Teams PBX user of another account, or one whose removal is
+         *     done, answers **404**.
+         */
+        get: operations["getTeamsPbxUser"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Teams user from Teams calling
+         * @description Removes the Teams user from Teams calling. It answers **202** with `status: removing`: the
+         *     removal runs after the answer, and the Teams PBX user is gone when it is done (then a read
+         *     answers **404**). It is never refused because of the state of the Teams connection. If the
+         *     removal was not queued, the answer is **503** `teams_removal_not_queued`: send the same
+         *     request again. A second request for a Teams PBX user that is `removing` starts the removal
+         *     again.
+         */
+        delete: operations["deleteTeamsPbxUser"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2434,11 +2835,12 @@ export interface paths {
          *     No customer is named, because none is needed — the number carries its own owner, so this
          *     takes it off whoever holds it.
          *
-         *     **Three states refuse it, and each names the one step that clears the block**: the number
-         *     stands inside its customer's phone system, it still routes somewhere, or it has an
-         *     emergency-service registration. The phone system is answered FIRST of the three, because
-         *     removing the routing — what the routed sentence asks for — is itself refused while the number
-         *     stands in a phone system.
+         *     **Four states refuse it, and each names the one step that clears the block**: the number
+         *     stands inside its customer's phone system, it still routes somewhere, it has an
+         *     emergency-service registration, or a SIP trunk sends it as its default caller ID
+         *     (`code: number_is_trunk_caller_id`: choose a different default caller ID for that trunk
+         *     first). The phone system is answered FIRST, because removing the routing — what the routed
+         *     sentence asks for — is itself refused while the number stands in a phone system.
          */
         delete: operations["unassignPhoneNumberFromCustomer"];
         options?: never;
@@ -2500,9 +2902,11 @@ export interface paths {
          *     still holds it, it simply rings nowhere — and the edge picks the change up on its next
          *     reconcile.
          *
-         *     Two states refuse it, and each names the one step that clears the block: the number is still
-         *     inside its customer's phone system, or it is the default caller ID of the fax account it
-         *     routes to (`code: number_is_default_caller_id`).
+         *     Three states refuse it, and each names the one step that clears the block: the number is still
+         *     inside its customer's phone system, it is the default caller ID of the fax account it
+         *     routes to (`code: number_is_default_caller_id`), or a Teams user on a Teams trunk holds it
+         *     (`code: number_on_teams_trunk_user`: remove the user from the trunk first). Taking a number back
+         *     from its customer and releasing it refuse the last one too.
          */
         delete: operations["unroutePhoneNumber"];
         options?: never;
@@ -2574,8 +2978,14 @@ export interface paths {
          *     `POST /v1/pbx-numbers/{pbxNumber}/retry`.
          *
          *     **A `pending` number can be added too**, such as one that is still porting in. The phone
-         *     system then knows the number before its calls arrive, so it can be pointed at a user or an
-         *     auto attendant ahead of the port completing.
+         *     system then knows the number before its calls arrive, so it can ring its destination as soon
+         *     as the port completes.
+         *
+         *     **`destination` (optional) is where the number rings once it is `active`.** The phone
+         *     system's write of it is queued with the create. Without it the number has no destination,
+         *     and you set one later with `PATCH /v1/pbx-numbers/{pbxNumber}`. A destination that this
+         *     phone system does not have is a **422** with the code `destination_target_unknown`, and no
+         *     row is created.
          *
          *     A credential issued for one customer may add that customer's own numbers only. A number
          *     that is not yours answers **404**.
@@ -2617,7 +3027,25 @@ export interface paths {
         delete: operations["deletePbxNumber"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set where the number rings in the phone system
+         * @description Send `destination`, `callerIdPrefix`, or both. A member that you do not send does not
+         *     change. The number must be `active`. The same request two times is safe.
+         *
+         *     **The answer is 202.** The phone system takes a change in a few seconds. In the answer,
+         *     `destination` is still what our copy of the phone system holds, and `destinationChange` is
+         *     your request until the copy shows it. The webhook events `pbx_change.confirmed` and
+         *     `pbx_change.stalled` tell you the result.
+         *
+         *     A forward (`type` `forward`) takes `number` in E.164 form, or as 10 digits of a US or Canada
+         *     number, or with `011` before the country code. It is written as the digits with the country
+         *     code.
+         *
+         *     A credential issued for one customer may change that customer's own numbers only. A number
+         *     that is not yours answers **404**. While this is not available to your account, every
+         *     request answers **404** with the code `not_found`.
+         */
+        patch: operations["updatePbxNumber"];
         trace?: never;
     };
     "/v1/pbx-numbers/{pbxNumber}/retry": {
@@ -3323,9 +3751,11 @@ export interface paths {
          *     is gone from this API when the call returns, and the phone system's domain is removed in the
          *     background. Numbers the customer held go back to your own pool.
          *
-         *     **It is refused, and nothing changes, while the phone system is in use.** Each refusal is a
-         *     **409** whose `detail` says what to remove first:
+         *     **It is refused, and nothing changes, while the customer has an E911 address or the phone
+         *     system is in use.** Each refusal is a **409** whose `detail` says what to remove first:
          *
+         *     - the customer has E911 addresses (`title: Customer has E911 addresses`) — delete them on the
+         *       customer's Emergency addresses page in the portal first;
          *     - the customer's phone system still holds numbers (`title: PBX still holds numbers`);
          *     - its domain still has users or SIP trunks (`title: Phone system not empty`) — deleting the
          *       domain would cut live service, so we stop rather than decide that for you;
@@ -4096,12 +4526,14 @@ export interface paths {
          *     for five minutes. Every read mints a new link and writes one audit entry, naming who asked;
          *     a read that returns transcript turns writes a second one.
          *
-         *     **The transcript.** `transcriptStatus` is `available` when the phone system transcribed the
-         *     message: `segments` then holds one turn, `Speaker 1` on channel 0, with the whole text.
-         *     `failed` means the transcription did not succeed (for example, no speech), and `none` that
-         *     there is no transcript; both have no turns. A `none` can become `available` about one minute
-         *     after the message was left. The phone system transcribes a voicemail only when the user's
-         *     voicemail transcription and voicemail email are on.
+         *     **The transcript.** `transcriptStatus` is `available` when the message was transcribed. For a
+         *     message we transcribed, `segments` holds the speaker turns, as a call transcript's do, and a
+         *     message with no speech in it is `available` with no turns; `pbx.voicemail_transcript.created`
+         *     tells you when the words are ready. For an older message, `segments` holds one turn,
+         *     `Speaker 1` on channel 0, with the whole text the phone system kept. `failed` means the
+         *     transcription did not succeed, and `none` that there is no transcript; both have no turns. A
+         *     `none` can become `available` about one minute after the message was left. A voicemail is
+         *     transcribed only when the user's voicemail transcription and voicemail email are on.
          */
         get: operations["getVoicemail"];
         put?: never;
@@ -4331,7 +4763,7 @@ export interface webhooks {
         };
         get?: never;
         put?: never;
-        /** A fax was withdrawn before the far end answered */
+        /** A fax was withdrawn by its sender before it ended */
         post: operations["onFaxCancelled"];
         delete?: never;
         options?: never;
@@ -4731,6 +5163,191 @@ export interface webhooks {
          *     reached you.
          */
         post: operations["onCallTranscriptAvailable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "pbx.voicemail_transcript.created": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A written transcript of a voicemail is ready to read
+         * @description Fired when we have transcribed a voicemail. The phone system asks for the transcript when the
+         *     message is left, if the user's voicemail transcription and voicemail email are on, and we
+         *     send this event once the words are ours and the phone system has them too.
+         *
+         *     **The words are not in this body.** `data` names the voicemail: `subscriberId` and `key`
+         *     are the address of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`,
+         *     which serves the transcript as speaker turns (`segments`). A message with no speech in it
+         *     also sends this event; its read is `available` with no turns. The read answers 404 when
+         *     the message has gone from the mailbox.
+         *
+         *     **At most one transcript for each voicemail.** A repeat of one send carries the same
+         *     `eventId`: the id is derived from the transcript. Dedupe on it, as the envelope says.
+         *
+         *     **Scope: `tenant` and `customer`.** Only a voicemail in a mailbox of one of your customers
+         *     sends this event.
+         *
+         *     `occurredAt` is the moment the transcript became available to us.
+         */
+        post: operations["onVoicemailTranscriptCreated"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "pbx.voicemail.created": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new voicemail is in a mailbox
+         * @description Fired when a new voicemail is in a mailbox: a caller left a message, or a forward put a copy
+         *     in this mailbox. For a forwarded copy, the read of the voicemail can answer 404 for a moment
+         *     after this webhook, while the phone system finishes the copy: read it again a little later.
+         *
+         *     **Delivered at least once.** The same new voicemail can arrive more than once, for example
+         *     when the phone system sends the change again or two of its servers each report it. Every copy
+         *     has the same `eventId`: dedupe on it.
+         *
+         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
+         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
+         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
+         *     an order other than the order they were made in.
+         *
+         *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
+         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
+         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
+         *     same id.
+         *
+         *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
+         *     this event.
+         *
+         *     `occurredAt` is the time the phone system made the change, to the second.
+         */
+        post: operations["onVoicemailCreated"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "pbx.voicemail.saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A voicemail was saved, or restored from the trash
+         * @description Fired when a voicemail moved to the saved folder: a user saved it, or took it back out of the
+         *     trash. Its read then has `state: saved`.
+         *
+         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
+         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
+         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
+         *     an order other than the order they were made in.
+         *
+         *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
+         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
+         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
+         *     same id.
+         *
+         *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
+         *     this event.
+         *
+         *     `occurredAt` is the time the phone system made the change, to the second.
+         */
+        post: operations["onVoicemailSaved"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "pbx.voicemail.deleted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A voicemail was moved to the trash
+         * @description Fired when a voicemail moved to the trash. Its read then has `state: deleted`. The phone
+         *     system removes it for good after one or two nights, and sends `pbx.voicemail.purged` then.
+         *
+         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
+         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
+         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
+         *     an order other than the order they were made in.
+         *
+         *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
+         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
+         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
+         *     same id.
+         *
+         *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
+         *     this event.
+         *
+         *     `occurredAt` is the time the phone system made the change, to the second.
+         */
+        post: operations["onVoicemailDeleted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "pbx.voicemail.purged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A voicemail was removed for good
+         * @description Fired when a voicemail left the mailbox for good: the nightly pass emptied the trash, or a
+         *     user deleted it from the trash. Its read now answers 404 `voicemail_not_found`.
+         *
+         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
+         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
+         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
+         *     an order other than the order they were made in.
+         *
+         *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
+         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
+         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
+         *     same id.
+         *
+         *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
+         *     this event.
+         *
+         *     `occurredAt` is the time the phone system made the change, to the second.
+         */
+        post: operations["onVoicemailPurged"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5193,7 +5810,7 @@ export interface components {
          *     detail.
          * @enum {string}
          */
-        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_route_limit_reached" | "byot_trunk_passwords_unavailable";
+        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "fax_cancel_first" | "fax_on_call" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "teams_not_available" | "teams_connection_exists" | "teams_connection_not_waiting" | "teams_connection_not_ready" | "teams_pbx_user_exists" | "teams_connection_in_use" | "teams_removal_not_queued" | "caller_id_has_e911_address" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_routes_replace_too_large" | "byot_trunk_passwords_unavailable" | "byot_trunk_writes_paused" | "teams_trunk_refused" | "teams_trunk_user_exists" | "teams_users_unavailable" | "teams_trunk_removal_not_queued" | "number_on_teams_trunk_user" | "pbx_number_not_active" | "pbx_number_missing" | "pbx_number_held_by_another_domain" | "pbx_number_has_two_rules" | "pbx_number_by_time_of_day" | "destination_target_unknown" | "destination_number_not_valid" | "phone_system_unavailable" | "destination_not_confirmed" | "number_is_trunk_caller_id";
         ErrorDocument: {
             errors: components["schemas"]["Error"][];
         };
@@ -5207,9 +5824,13 @@ export interface components {
         FaxStatus: "queued" | "converting" | "sending" | "delivered" | "partial" | "cancelled" | "received" | "failed";
         /**
          * @description The stable machine reason a fax ended badly. Null on every fax that has not failed.
+         *     `cancelled` (since 2026-12-13) is the fax cell's verdict on a call it hung up because the fax
+         *     was cancelled; such a fax has the status `cancelled` and normally no failure code.
+         *     `network_error` (since 2026-12-14) means the phone network could not carry the call (a loop,
+         *     a carrier timeout or server error); it is retried. `internal_error` is a fault on our side.
          * @enum {string|null}
          */
-        FaxFailureCode: "busy" | "no_answer" | "no_fax_tone" | "negotiation_failed" | "line_quality" | "line_dropped" | "incompatible" | "document_error" | "invalid_number" | "carrier_rejected" | "internal_error" | null;
+        FaxFailureCode: "busy" | "no_answer" | "no_fax_tone" | "negotiation_failed" | "line_quality" | "line_dropped" | "incompatible" | "document_error" | "invalid_number" | "carrier_rejected" | "internal_error" | "cancelled" | "network_error" | null;
         /**
          * @description A suspended account may receive faxes but not send them.
          * @enum {string}
@@ -5236,7 +5857,7 @@ export interface components {
          *     depends on its `scopeType` — see `events` on the endpoint resource.
          * @enum {string}
          */
-        WebhookEventType: "fax.received" | "fax.queued" | "fax.converting" | "fax.sending" | "fax.delivered" | "fax.partial" | "fax.failed" | "fax.cancelled" | "message.received" | "message.sent" | "message.delivered" | "message.failed" | "port_order.bill_extraction_settled" | "port_order.status_changed" | "pbx_change.confirmed" | "pbx_change.stalled" | "pbx.recording.created" | "pbx.transcript.created" | "pbx.cdr.created" | "webhook.heartbeat";
+        WebhookEventType: "fax.received" | "fax.queued" | "fax.converting" | "fax.sending" | "fax.delivered" | "fax.partial" | "fax.failed" | "fax.cancelled" | "message.received" | "message.sent" | "message.delivered" | "message.failed" | "port_order.bill_extraction_settled" | "port_order.status_changed" | "pbx_change.confirmed" | "pbx_change.stalled" | "pbx.recording.created" | "pbx.transcript.created" | "pbx.cdr.created" | "pbx.voicemail_transcript.created" | "pbx.voicemail.created" | "pbx.voicemail.saved" | "pbx.voicemail.deleted" | "pbx.voicemail.purged" | "webhook.heartbeat";
         /**
          * @description Derived, not stored. `pending` is still on the retry ladder; `dead` ran out of rungs and is
          *     what an outage costs you.
@@ -6654,6 +7275,33 @@ export interface components {
             /** @description Does the phone system hide this record from its own call log? */
             hidden?: boolean;
         };
+        /** @description The voicemail that was transcribed. No words, and no link. */
+        VoicemailTranscriptCreatedEventData: {
+            /**
+             * Format: uuid
+             * @description The subscriber whose mailbox holds the voicemail — the `{subscriber}` of its read.
+             */
+            subscriberId: string;
+            /** @description The voicemail's key, its file name without `.wav` — the `{key}` of its read. */
+            key: string;
+        };
+        VoicemailTranscriptCreatedEvent: components["schemas"]["WebhookEventEnvelope"] & {
+            data: components["schemas"]["VoicemailTranscriptCreatedEventData"];
+        };
+        /** @description The voicemail that changed. No words, and no link. */
+        VoicemailEventData: {
+            /**
+             * Format: uuid
+             * @description The subscriber whose mailbox holds the voicemail — the `{subscriber}` of its read.
+             */
+            subscriberId: string;
+            /** @description The voicemail's key, its file name without `.wav` — the `{key}` of its read. */
+            key: string;
+        };
+        /** @description The body of `pbx.voicemail.created`, `.saved`, `.deleted` and `.purged`. */
+        VoicemailEvent: components["schemas"]["WebhookEventEnvelope"] & {
+            data: components["schemas"]["VoicemailEventData"];
+        };
         CallRecordCompletedEvent: components["schemas"]["WebhookEventEnvelope"] & {
             data: components["schemas"]["CallRecordCompletedEventData"];
         };
@@ -7606,10 +8254,98 @@ export interface components {
             stateDetail?: string | null;
             /** Format: date-time */
             stateChangedAt?: string | null;
+            /** @description Where the phone system sends a call to the number now, read from our copy of the phone system. `null` while the number is not `active`, in a region that cannot read the phone system's data, while our copy does not hold the number yet, and when the phone system holds two date windows for the number. */
+            destination?: components["schemas"]["PbxNumberDestination"] | null;
+            /** @description Text that the phones show before the caller's name. `null` when there is none. */
+            callerIdPrefix?: string | null;
+            /**
+             * Format: date
+             * @description The phone system does not ring the destination before this date. `null` when there is none.
+             */
+            startDate?: string | null;
+            /**
+             * Format: date
+             * @description The phone system does not ring the destination after this date. `null` when there is none.
+             */
+            endDate?: string | null;
+            /** @description Your last change of the destination, while our copy of the phone system does not show it. `null` when no change is open. */
+            destinationChange?: components["schemas"]["PbxNumberDestinationChange"] | null;
             /** Format: date-time */
             createdAt?: string | null;
             /** Format: date-time */
             updatedAt?: string | null;
+        };
+        PbxNumberDestinationChange: {
+            /**
+             * @description `submitted`: the phone system took it and our copy does not show it yet. `stalled`: it did not show in the time limit. `diverged`: the phone system shows a different value, set after your request.
+             * @enum {string}
+             */
+            status: "submitted" | "stalled" | "diverged";
+            /** Format: date-time */
+            submittedAt: string;
+            destination?: components["schemas"]["PbxNumberDestinationWrite"] | null;
+            callerIdPrefix?: string | null;
+        };
+        /** @description Where the phone system sends a call to the number. `type` selects the member that names the target: `user` for `user`, `ai_agent`, `auto_attendant` and `voicemail`; `queue` (and `announcement`) for `call_queue`; `bridge` for `conference`; `number` for `forward`; none for `none`. */
+        PbxNumberDestinationWrite: {
+            /** @enum {string} */
+            type: "none" | "user" | "ai_agent" | "auto_attendant" | "voicemail" | "call_queue" | "conference" | "forward";
+            /**
+             * @description The extension, as `GET /v1/pbx/subscribers` gives it.
+             * @example 101
+             */
+            user?: string;
+            /** @example 600 */
+            queue?: string;
+            /**
+             * @default none
+             * @enum {string}
+             */
+            announcement: "none" | "callers_ahead" | "expected_wait";
+            /**
+             * @description The number of the conference bridge.
+             * @example 9050
+             */
+            bridge?: string;
+            /**
+             * @description An outside phone number in E.164 form. Any country. Each forwarded call is an outbound call of the customer and is billed as one.
+             * @example +13215550188
+             */
+            number?: string;
+        };
+        /** @description Where the phone system sends a call to the number. `type` selects the other members. `custom` is a rule of the phone system that this API does not offer. */
+        PbxNumberDestination: {
+            /** @enum {string} */
+            type: "none" | "user" | "ai_agent" | "auto_attendant" | "voicemail" | "call_queue" | "conference" | "forward" | "time_of_day" | "custom";
+            /**
+             * @description For `user`, `ai_agent`, `auto_attendant` and `voicemail`: the extension, as `GET /v1/pbx/subscribers` gives it.
+             * @example 101
+             */
+            user?: string;
+            /**
+             * @description For `call_queue`, the extension of the queue.
+             * @example 600
+             */
+            queue?: string;
+            /**
+             * @description For `call_queue`, what a caller hears while waiting.
+             * @enum {string}
+             */
+            announcement?: "none" | "callers_ahead" | "expected_wait";
+            /**
+             * @description For `conference`, the number of the conference bridge.
+             * @example 9050
+             */
+            bridge?: string;
+            /**
+             * @description For `forward`, the phone number in E.164 form. Any country.
+             * @example +13215550188
+             */
+            number?: string;
+            /** @description The name of the user, queue, attendant, agent or bridge. `null` for a token without `pbx-users:read`. */
+            name?: string | null;
+            /** @description `false` when the phone system has no such user, queue, attendant, agent or bridge any more. Calls to the number then do not connect until a destination is set. */
+            exists?: boolean;
         };
         PbxNumberRelationships: {
             phoneNumber?: components["schemas"]["RelationshipToOne"];
@@ -7639,10 +8375,28 @@ export interface components {
             data: {
                 /** @enum {string} */
                 type: "pbx-numbers";
+                attributes?: {
+                    destination?: components["schemas"]["PbxNumberDestinationWrite"];
+                    /** @description Text that the phones show before the caller's name. Only with `destination`. */
+                    callerIdPrefix?: string | null;
+                };
                 relationships: {
                     phoneNumber: {
                         data: components["schemas"]["ResourceIdentifier"];
                     };
+                };
+            };
+        };
+        PbxNumberUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "pbx-numbers";
+                /** Format: uuid */
+                id: string;
+                attributes: {
+                    destination?: components["schemas"]["PbxNumberDestinationWrite"];
+                    /** @description Text that the phones show before the caller's name. `null` or an empty text takes it away. */
+                    callerIdPrefix?: string | null;
                 };
             };
         };
@@ -8507,7 +9261,7 @@ export interface components {
          */
         AppPageRole: "Simple User" | "Basic User" | "Advanced User" | "Call Center Agent" | "Call Center Supervisor" | "Site Manager" | "Office Manager" | "Reseller";
         /**
-         * @description The reseller onboarding lifecycle (console ADR-0006). Only `active` opens the portal;
+         * @description The reseller onboarding lifecycle (console ADR-0006). Only `active` opens the portal and this API;
          *     `suspended` is a staff action reachable from any other state.
          * @enum {string}
          */
@@ -8591,6 +9345,165 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 attributes: components["schemas"]["TenantWritableAttributes"];
+            };
+        };
+        /**
+         * @description `setting_up`: we set up the trunk or the Teams user. `ready`: it works. `failed`: a step
+         *     stopped; support has the details. `removing`: the removal runs.
+         * @enum {string}
+         */
+        TeamsTrunkStatus: "setting_up" | "ready" | "failed" | "removing";
+        TeamsTrunk: {
+            /** @enum {string} */
+            type: "teams-trunks";
+            /**
+             * Format: uuid
+             * @description Made from the trunk's SIP trunk.
+             */
+            id: string;
+            attributes: components["schemas"]["TeamsTrunkAttributes"];
+            relationships: {
+                /** @description The customer's Teams connection. */
+                teamsConnection: components["schemas"]["RelationshipToOne"];
+                /** @description The trunk's SIP trunk, read only on `/v1/sip-trunks` with `managedBy` `teams`. */
+                sipTrunk: components["schemas"]["RelationshipToOne"];
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        TeamsTrunkAttributes: {
+            /**
+             * @description Your name for the trunk.
+             * @example Main
+             */
+            name: string;
+            /**
+             * @description The trunk's hostname, which we made.
+             * @example harbor-7k2q9x.trunk.signlar.com
+             */
+            readonly hostname: string;
+            /**
+             * @description The number every 911 and 933 call of the trunk shows, E.164: one of the customer's numbers
+             *     with an E911 address. `null`: the caller ID of each call.
+             * @example +14155550100
+             */
+            emergencyNumber: string | null;
+            status: components["schemas"]["TeamsTrunkStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TeamsTrunkDocumentResponse: {
+            data: components["schemas"]["TeamsTrunk"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        TeamsTrunkCollectionDocument: {
+            data: components["schemas"]["TeamsTrunk"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        TeamsTrunkCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "teams-trunks";
+                attributes: {
+                    /** @description Your name for the trunk. Another trunk of the customer may not have it. */
+                    name: string;
+                    /** @description One of the customer's numbers with an E911 address (E.164), or `null` for the caller ID of each call. */
+                    emergencyNumber?: string | null;
+                };
+                relationships: {
+                    /** @description The customer's Teams connection. It must be `ready`. */
+                    teamsConnection: components["schemas"]["RelationshipToOne"];
+                };
+            };
+        };
+        TeamsTrunkUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "teams-trunks";
+                /** Format: uuid */
+                id: string;
+                attributes: {
+                    /** @description One of the customer's numbers with an E911 address (E.164), or `null` for the caller ID of each call. */
+                    emergencyNumber?: string | null;
+                };
+            };
+        };
+        /**
+         * @description `person`: a person. `auto_attendant` or `call_queue`: a resource account, by your label (Microsoft
+         *     lists resource accounts with no kind).
+         * @enum {string}
+         */
+        TeamsTrunkUserKind: "person" | "auto_attendant" | "call_queue";
+        TeamsTrunkUser: {
+            /** @enum {string} */
+            type: "teams-trunk-users";
+            /**
+             * Format: uuid
+             * @description Made from the Teams connection and the Teams user.
+             */
+            id: string;
+            attributes: components["schemas"]["TeamsTrunkUserAttributes"];
+            relationships: {
+                /** @description The Teams trunk. */
+                teamsTrunk: components["schemas"]["RelationshipToOne"];
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        TeamsTrunkUserAttributes: {
+            /**
+             * @description The Teams user's or resource account's sign-in name.
+             * @example main-menu@harbordental.example
+             */
+            teamsUser: string;
+            kind: components["schemas"]["TeamsTrunkUserKind"];
+            /**
+             * @description The number that rings it, E.164.
+             * @example +14155550100
+             */
+            defaultNumber: string;
+            /** @description More numbers that ring it, E.164. */
+            forwardedNumbers: string[];
+            status: components["schemas"]["TeamsTrunkStatus"];
+            /**
+             * Format: date-time
+             * @description When it first became `ready`; its monthly fee starts then. `null` before.
+             */
+            readyAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TeamsTrunkUserDocumentResponse: {
+            data: components["schemas"]["TeamsTrunkUser"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        TeamsTrunkUserCollectionDocument: {
+            data: components["schemas"]["TeamsTrunkUser"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        TeamsTrunkUserCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "teams-trunk-users";
+                attributes: {
+                    /** @description The Teams user's or resource account's sign-in name. It must be one that can get phone calls in Teams. */
+                    teamsUser: string;
+                    kind: components["schemas"]["TeamsTrunkUserKind"];
+                    /** @description One of the customer's numbers that routes nowhere else (E.164). */
+                    defaultNumber: string;
+                    /** @description More of the customer's numbers that route nowhere else (E.164). */
+                    forwardedNumbers?: string[];
+                };
+                relationships: {
+                    /** @description The Teams trunk. It must be `ready`. */
+                    teamsTrunk: components["schemas"]["RelationshipToOne"];
+                };
             };
         };
         /**
@@ -8728,7 +9641,33 @@ export interface components {
              */
             codecs?: ("PCMU" | "PCMA" | "G722")[];
             staticHeaders?: components["schemas"]["SipTrunkStaticHeaders"];
+            /**
+             * @description The number that 911 and 933 calls carry, in E.164, or `null` when the trunk has none (a
+             *     911 call then carries the default caller ID, else the number the trunk's phone system
+             *     sent). The customer must have an **active** E911 registration for the number, and hold
+             *     the number or have it as a `verified` caller ID. A refusal is a **422** on this member:
+             *     "That number has no active E911 registration. Register an address for it first." or "That
+             *     number is not assigned to this customer."
+             *
+             *     A PATCH that leaves this member out changes nothing; `null` clears it. A document that
+             *     sends `emergencyCallerId` or `emergencyVerifiedCallerId` as a relationship is refused with
+             *     a **400** (they are gone).
+             *
+             *     While a trunk has the number, `DELETE /v1/verified-caller-ids/{id}` of its caller ID is
+             *     refused with **409** `caller_id_in_use` and `meta.trunkCount`, and its E911 address
+             *     cannot be removed. The default caller ID (`callerIdOverride`) cannot be a verified
+             *     caller ID.
+             * @example +14155550142
+             */
+            emergencyCallerId?: string | null;
             registration?: components["schemas"]["SipTrunkRegistration"];
+            /**
+             * @description Which feature owns the trunk. `teams`: a Microsoft Teams trunk (see Teams trunks), changed
+             *     only there. `webex`: a Webex trunk. `null`: your own trunk. Every change of a trunk that a
+             *     feature owns is refused here with a **403**.
+             * @enum {string|null}
+             */
+            readonly managedBy?: "teams" | "webex" | null;
             /** Format: date-time */
             createdAt?: string | null;
             /** Format: date-time */
@@ -8737,7 +9676,6 @@ export interface components {
         SipTrunkRelationships: {
             customer?: components["schemas"]["RelationshipToOne"];
             callerIdOverride?: components["schemas"]["RelationshipToOne"];
-            emergencyCallerId?: components["schemas"]["RelationshipToOne"];
             sipTrunkIps?: components["schemas"]["RelationshipToMany"];
             sipTrunkTargets?: components["schemas"]["RelationshipToMany"];
         };
@@ -8789,6 +9727,8 @@ export interface components {
             mediaMode?: components["schemas"]["SipTrunkMediaMode"];
             codecs?: ("PCMU" | "PCMA" | "G722")[];
             staticHeaders?: components["schemas"]["SipTrunkStaticHeaders"];
+            /** @description The number that 911 and 933 calls carry (see `SipTrunkAttributes`), or `null` for none. */
+            emergencyCallerId?: string | null;
         };
         SipTrunkCreateAttributes: {
             name: string;
@@ -8807,6 +9747,8 @@ export interface components {
             dialPolicy?: components["schemas"]["SipTrunkDialPolicy"];
             mediaMode?: components["schemas"]["SipTrunkMediaMode"];
             codecs?: ("PCMU" | "PCMA" | "G722")[];
+            /** @description The number that 911 and 933 calls carry (see `SipTrunkAttributes`), or `null` for none. */
+            emergencyCallerId?: string | null;
         };
         SipTrunkCreateRequest: {
             data: {
@@ -9026,19 +9968,19 @@ export interface components {
         };
         /**
          * @description One host of your carrier, tried in the order of the list. A host is a DNS name or an IPv4
-         *     address. With no port and no transport, the name is resolved as SIP does (SRV, then A).
+         *     address. With no port, the name is resolved as SIP does: the SRV record of the trunk's
+         *     transport (`_sip._udp`, `_sip._tcp`, or `_sips._tcp` for TLS), then the A record. The
+         *     transport is the trunk's (`transport`), not the peer's.
          */
         ByotTrunkPeer: {
             /** @example sip.carrier.example */
             host: string;
             port?: number;
-            /** @enum {string} */
-            transport?: "udp" | "tcp";
         };
         /**
-         * @description One IPv4 address (`203.0.113.7`, the same as `/32`) or range (`203.0.113.0/28`), `/24` to
-         *     `/32`, with no host bits set. Not in a private or reserved range, and holding none of our
-         *     own addresses.
+         * @description One IPv4 address (`203.0.113.7`, the same as `/32`) or range (`203.0.113.0/28`), `/18` to
+         *     `/32`, with no host bits set. Not in a private or reserved range, holding none of them, and
+         *     holding none of our own addresses.
          * @example 203.0.113.0/28
          */
         ByotTrunkSource: string;
@@ -9051,8 +9993,10 @@ export interface components {
         /**
          * @description Outbound only (`{}` on an inbound trunk). Up to 5 headers added to every call to this trunk, name to value. A name is `X-` and 1 to
          *     40 letters, digits or `-`, kept in the case you write. A value is 1 to 64 characters, each
-         *     one of `A-Z a-z 0-9 . _ ~ : @ + -` or a token `{Header-Name}`, which copies that header from
-         *     the call; when the call has no such header, the line is not sent. A name starting
+         *     one of `A-Z a-z 0-9 . _ ~ : @ + -`, a token `{Header-Name}`, which copies that header from
+         *     the call (when the call has no such header, the line is not sent), or one of the tokens
+         *     `{From.user}`, `{From.host}`, `{To.user}` and `{To.host}`, which copy that part of the From or
+         *     the To header of the call, written exactly so. A name starting
          *     `X-Telimatic` (any case) is refused, and a token may not name `X-Telimatic-*`,
          *     `Authorization` or `Proxy-Authorization`.
          */
@@ -9077,12 +10021,43 @@ export interface components {
              * @example r-7k2m9q4x1c
              */
             readonly label?: string;
-            /** @description The trunk's own two addresses, one in each region. Give both to your carrier. */
-            readonly addresses?: components["schemas"]["ByotTrunkAddress"][];
+            /**
+             * @description The trunk's name, `<label>.byot.signlar.com`. Inbound: your carrier sends calls to it.
+             *     Outbound: the host of the From and P-Asserted-Identity headers of the trunk's calls.
+             * @example r-7k2m9q4x1c.byot.signlar.com
+             */
+            readonly hostname?: string;
+            /**
+             * @description `true`: the trunk has its own two addresses (`addresses`). `false`: it uses the shared BYOT
+             *     addresses of its direction, with every other such trunk. Set when the trunk is made, and
+             *     never changed after: make a new trunk for the other choice.
+             */
+            dedicatedAddresses?: boolean;
+            /**
+             * @description The trunk's one SIP transport. Inbound, the trunk takes calls over it only; outbound, it
+             *     reaches every peer over it. `tls` only where our edges of that direction take TLS. An
+             *     outbound TLS trunk's peers are DNS names, not IP addresses: we check that the carrier's
+             *     certificate names the peer's host.
+             * @enum {string}
+             */
+            transport?: "udp" | "tcp" | "tls";
+            /**
+             * @description Outbound TLS trunks only. `false` (the default): we check your carrier's certificate, its
+             *     chain against the public certificate authorities and its name against the peer's host, and
+             *     a call does not connect to a peer that fails. `true`: we do not check it, for a carrier
+             *     with a private or self-signed certificate; the calls are still encrypted. `true` is refused
+             *     (422) on a UDP or TCP trunk; the member is refused on an inbound trunk.
+             */
+            skipCertificateCheck?: boolean;
+            /**
+             * @description A trunk with dedicated addresses: its own two addresses, one in each region. Give both to
+             *     your carrier. `null` for a trunk on the shared addresses.
+             */
+            readonly addresses?: components["schemas"]["ByotTrunkAddress"][] | null;
             /** @description Outbound only, 1 to 8 hosts of your carrier. An inbound trunk has none (`[]`). */
             peers?: components["schemas"]["ByotTrunkPeer"][];
             /**
-             * @description Inbound: 1 to 16 IPv4 addresses or ranges (`/24` to `/32`) your carrier sends calls
+             * @description Inbound: 1 to 16 IPv4 addresses or ranges (`/18` to `/32`) your carrier sends calls
              *     from, written as the network address and the prefix (`203.0.113.7` reads back as
              *     `203.0.113.7/32`), in address order. Calls from any other address to the trunk's
              *     addresses are dropped. An outbound trunk has none (`[]`).
@@ -9091,28 +10066,20 @@ export interface components {
             calledNumberFormat?: components["schemas"]["NumberFormat"];
             callingNumberFormat?: components["schemas"]["NumberFormat"];
             /**
-             * @description Outbound only, optional. Sent only when your carrier asks (a SIP challenge). Required
-             *     when you set a password. Always `null` on an inbound trunk.
+             * @description Outbound: sent when your carrier asks (a SIP challenge); a trunk on the shared addresses
+             *     always has one. Inbound: the username we ask your carrier for (digest authentication), or
+             *     `null` when the trunk asks for none. A username and a password go together.
              */
             username?: string | null;
+            /** @description Whether the trunk has a password (outbound) or asks for digest authentication (inbound). */
             readonly hasPassword?: boolean;
             relayHeaders?: components["schemas"]["ByotRelayHeaders"];
             staticHeaders?: components["schemas"]["ByotStaticHeaders"];
             /**
              * @description An inactive outbound trunk is skipped in every route; an inactive inbound trunk takes no
-             *     call. It keeps its addresses and its monthly charge.
+             *     call. It keeps its addresses.
              */
             active?: boolean;
-            /** @description Your monthly rate for a trunk. */
-            readonly monthlyCharge?: {
-                /**
-                 * @description A decimal string.
-                 * @example 200.00
-                 */
-                amount: string;
-                /** @enum {string} */
-                currency: "USD";
-            };
             /** Format: date-time */
             readonly createdAt?: string;
             /** Format: date-time */
@@ -9134,6 +10101,23 @@ export interface components {
                 attributes: {
                     name: string;
                     direction: components["schemas"]["TrunkDirection"];
+                    /**
+                     * @description `true` for the trunk's own two addresses; `false` or left out for the shared
+                     *     addresses, offered only where our edges of that direction take them (422 on this
+                     *     member otherwise).
+                     * @default false
+                     */
+                    dedicatedAddresses: boolean;
+                    /**
+                     * @default udp
+                     * @enum {string}
+                     */
+                    transport: "udp" | "tcp" | "tls";
+                    /**
+                     * @description Outbound TLS trunks only (422 otherwise when `true`; 422 on an inbound trunk).
+                     * @default false
+                     */
+                    skipCertificateCheck: boolean;
                     /** @description Outbound only, and required there. */
                     peers?: components["schemas"]["ByotTrunkPeer"][];
                     /** @description Inbound only, and required there. */
@@ -9141,7 +10125,11 @@ export interface components {
                     calledNumberFormat?: components["schemas"]["NumberFormat"];
                     callingNumberFormat?: components["schemas"]["NumberFormat"];
                     username?: string | null;
-                    /** @description Optional. Never returned. Stored encrypted. Needs a username. */
+                    /**
+                     * @description Never returned. A username and a password go together. Outbound: stored
+                     *     encrypted; required on the shared addresses. Inbound: at least 12 characters; we
+                     *     keep only a hash of the username, the trunk's name and the password.
+                     */
                     password?: string | null;
                     relayHeaders?: components["schemas"]["ByotRelayHeaders"];
                     staticHeaders?: components["schemas"]["ByotStaticHeaders"];
@@ -9158,6 +10146,15 @@ export interface components {
                 id: string;
                 attributes: {
                     name?: string;
+                    /** @description Cannot change. A value other than the trunk's is refused (422). */
+                    dedicatedAddresses?: boolean;
+                    /**
+                     * @description A change away from `tls` also turns `skipCertificateCheck` off.
+                     * @enum {string}
+                     */
+                    transport?: "udp" | "tcp" | "tls";
+                    /** @description Outbound TLS trunks only (422 otherwise when `true`). */
+                    skipCertificateCheck?: boolean;
                     /** @description Outbound only. */
                     peers?: components["schemas"]["ByotTrunkPeer"][];
                     /** @description Inbound only. */
@@ -9165,7 +10162,10 @@ export interface components {
                     calledNumberFormat?: components["schemas"]["NumberFormat"];
                     callingNumberFormat?: components["schemas"]["NumberFormat"];
                     username?: string | null;
-                    /** @description Never returned. `null` removes the password. */
+                    /**
+                     * @description Never returned. `null` with `username: null` removes both; a password alone is
+                     *     never removed (they go together). A new inbound username needs the password again.
+                     */
                     password?: string | null;
                     relayHeaders?: components["schemas"]["ByotRelayHeaders"];
                     staticHeaders?: components["schemas"]["ByotStaticHeaders"];
@@ -9174,14 +10174,14 @@ export interface components {
             };
         };
         /**
-         * @description The `id` of one of your outbound trunks, or `telimatic` for our own termination.
-         * @example telimatic
+         * @description The `id` of one of your outbound trunks, or `platform` for this platform's own carriers ("Platform carrier blend").
+         * @example platform
          */
         RouteEntry: string;
         /**
-         * @description The `id` of one of your active outbound trunks, or `telimatic` for the Telimatic emergency
+         * @description The `id` of one of your active outbound trunks, or `platform` for the platform's emergency
          *     carrier.
-         * @example telimatic
+         * @example platform
          */
         EmergencyRouteEntry: string;
         EmergencyRouteAttributes: {
@@ -9238,6 +10238,11 @@ export interface components {
             /** @description The entries in the order a call tries them. */
             entries?: components["schemas"]["RouteEntry"][];
             note?: string | null;
+            /**
+             * @description The route's status. A disabled route (`false`) takes no calls: they take a shorter route
+             *     or the default. The default route is always `true`.
+             */
+            active?: boolean;
             /** Format: date-time */
             readonly createdAt?: string;
             /** Format: date-time */
@@ -9260,6 +10265,8 @@ export interface components {
                     prefix: string;
                     entries: components["schemas"]["RouteEntry"][];
                     note?: string | null;
+                    /** @description Left out, the route is enabled. The default route cannot be `false`. */
+                    active?: boolean;
                 };
             };
         };
@@ -9272,6 +10279,8 @@ export interface components {
                 attributes: {
                     entries?: components["schemas"]["RouteEntry"][];
                     note?: string | null;
+                    /** @description `false` disables the route. The default route cannot be `false`. */
+                    active?: boolean;
                 };
             };
         };
@@ -9284,6 +10293,8 @@ export interface components {
                     entries: components["schemas"]["RouteEntry"][];
                     /** @description Left out, the stored note is kept. */
                     note?: string | null;
+                    /** @description Left out, the stored status is kept; a new route is enabled. */
+                    active?: boolean;
                 };
             }[];
         };
@@ -9300,7 +10311,7 @@ export interface components {
                 /** @enum {string} */
                 type: "outbound-route-checks";
                 attributes: {
-                    /** @description The number as E.164, with or without `+`. */
+                    /** @description The digits of the number, country code first, with no `+`. */
                     number: string;
                 };
             };
@@ -9313,13 +10324,23 @@ export interface components {
                 id: string;
                 attributes: {
                     number: string;
-                    /** @description The prefix of the route that matched; `null` when none did. */
+                    /** @description The prefix of the route that matched; `null` when none did, and for `911` and `933`. */
                     prefix: string | null;
+                    /** @description `true` for `911` and `933`: the entries are those of your emergency route. */
+                    emergency: boolean;
                     entries: {
-                        /** @enum {string} */
-                        kind: "trunk" | "telimatic";
+                        /**
+                         * @description `trunk`: one of your outbound trunks (`trunk` is its `id`). `platform`: this
+                         *     platform's own carriers.
+                         * @enum {string}
+                         */
+                        kind: "trunk" | "platform";
                         /** Format: uuid */
                         trunk?: string;
+                        /**
+                         * @description The entry's name to show: the trunk's name, or `Platform carrier blend` for
+                         *     `platform`. Match on `kind`, not on this text.
+                         */
                         name: string;
                         active: boolean;
                     }[];
@@ -9518,6 +10539,160 @@ export interface components {
             data: components["schemas"]["CallerIdSubscriber"][];
             links?: components["schemas"]["CollectionLinks"];
             meta: components["schemas"]["DocumentMeta"];
+        };
+        /**
+         * @description `setting_up`: we prepare the customer's side. `waiting_for_admin`: send the consent link, or
+         *     wait for the admin to open it. `granting_consent`: the admin signed in and approves the
+         *     permissions. `setting_up_routing`: all four permissions are approved, and we set up the route
+         *     for calls. `ready`: the route for calls is ready. `failed`: a step stopped; `failureReason`
+         *     says which. `removing`: Teams calling is being turned off.
+         * @enum {string}
+         */
+        TeamsConnectionStatus: "setting_up" | "waiting_for_admin" | "granting_consent" | "setting_up_routing" | "ready" | "failed" | "removing";
+        TeamsConnection: {
+            /** @enum {string} */
+            type: "teams-connections";
+            /**
+             * Format: uuid
+             * @description Made from the customer, so a customer has at most one Teams connection.
+             */
+            id: string;
+            attributes: components["schemas"]["TeamsConnectionAttributes"];
+            relationships: {
+                /** @description The customer whose Teams users this connection serves. */
+                customer: components["schemas"]["RelationshipToOne"];
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        TeamsConnectionAttributes: {
+            status: components["schemas"]["TeamsConnectionStatus"];
+            /** @description How many of the four Microsoft permissions the admin approved. */
+            consentsGranted: number;
+            /**
+             * Format: email
+             * @description Where the last consent link went. `null` until a link is sent.
+             */
+            adminEmail: string | null;
+            /**
+             * Format: date-time
+             * @description When the last consent link was sent. `null` until a link is sent.
+             */
+            linkSentAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the last consent link stops, 7 days after `linkSentAt`. `null` until a link is sent.
+             */
+            linkExpiresAt: string | null;
+            /** @description One sentence when `status` is `failed`, which says which step stopped. `null` in each other status. */
+            failureReason: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TeamsConnectionDocumentResponse: {
+            data: components["schemas"]["TeamsConnection"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        TeamsConnectionCollectionDocument: {
+            data: components["schemas"]["TeamsConnection"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        TeamsConnectionCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "teams-connections";
+                relationships: {
+                    /** @description The customer to turn Teams calling on for. */
+                    customer: components["schemas"]["RelationshipToOne"];
+                };
+            };
+        };
+        ConsentLinkRequest: {
+            /**
+             * Format: email
+             * @description The email address of the customer's Microsoft admin.
+             * @example it@harbordental.example
+             */
+            adminEmail: string;
+        };
+        /**
+         * @description `setting_up`: we set up the Teams user. `ready`: Teams rings on the extension. `failed`: a step
+         *     stopped; support starts it again. `removing`: the removal runs.
+         * @enum {string}
+         */
+        TeamsPbxUserStatus: "setting_up" | "ready" | "failed" | "removing";
+        TeamsPbxUser: {
+            /** @enum {string} */
+            type: "teams-pbx-users";
+            /**
+             * Format: uuid
+             * @description Made from the Teams connection and the Teams user.
+             */
+            id: string;
+            attributes: components["schemas"]["TeamsPbxUserAttributes"];
+            relationships: {
+                /** @description The customer's Teams connection. */
+                teamsConnection: components["schemas"]["RelationshipToOne"];
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        TeamsPbxUserAttributes: {
+            /**
+             * @description The Teams user's sign-in name.
+             * @example d.whitfield@harbordental.example
+             */
+            teamsUser: string;
+            /**
+             * @description The extension of the customer's phone system.
+             * @example 102
+             */
+            extension: string;
+            /**
+             * @description The number the Teams user gets, E.164. The extension's direct number, or the main number of the phone system when `numberExtension` is set.
+             * @example +14155550142
+             */
+            number: string;
+            /** @description The extension dialled after the main number; `null` for a direct number. */
+            numberExtension: string | null;
+            status: components["schemas"]["TeamsPbxUserStatus"];
+            /**
+             * Format: date-time
+             * @description When the Teams user first became `ready`. `null` before.
+             */
+            readyAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        TeamsPbxUserDocumentResponse: {
+            data: components["schemas"]["TeamsPbxUser"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        TeamsPbxUserCollectionDocument: {
+            data: components["schemas"]["TeamsPbxUser"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta: components["schemas"]["DocumentMeta"];
+        };
+        TeamsPbxUserCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "teams-pbx-users";
+                attributes: {
+                    /** @description The Teams user's sign-in name. It must be one that can get phone calls in Teams. */
+                    teamsUser: string;
+                    /** @description The extension of a person of the customer's phone system. */
+                    extension: string;
+                };
+                relationships: {
+                    /** @description The customer's Teams connection. It must be `ready`. */
+                    teamsConnection: components["schemas"]["RelationshipToOne"];
+                };
+            };
         };
         PbxCallRequest: {
             data: {
@@ -10328,9 +11503,9 @@ export interface components {
              */
             callRecordId: string | null;
             /**
-             * @description `available`: the phone system transcribed the message. `failed`: the transcription did
-             *     not succeed. `none`: there is no transcript; it can become `available` about a minute
-             *     after the message was left.
+             * @description `available`: the message was transcribed (with no turns when nobody spoke in it).
+             *     `failed`: the transcription did not succeed. `none`: there is no transcript; it can
+             *     become `available` about a minute after the message was left.
              * @enum {string}
              */
             transcriptStatus: "available" | "failed" | "none";
@@ -10346,8 +11521,10 @@ export interface components {
              */
             contentUrl?: string;
             /**
-             * @description The transcript, as speaker turns. Today one turn holds the whole text, `Speaker 1` on
-             *     channel 0. Empty when `transcriptStatus` is not `available`. Read of one voicemail only.
+             * @description The transcript, as speaker turns. For a message we transcribed, one turn for each
+             *     stretch of speech, as on a call transcript. For an older message, one turn holds the
+             *     whole text, `Speaker 1` on channel 0. Empty when `transcriptStatus` is not `available`,
+             *     and for a message with no speech in it. Read of one voicemail only.
              */
             segments?: components["schemas"]["TranscriptSegment"][];
         };
@@ -10605,8 +11782,9 @@ export interface components {
         };
         /**
          * @description A trunk password cannot be stored on our side right now
-         *     (`code: byot_trunk_passwords_unavailable`). Nothing was changed. Save without a password,
-         *     or contact support.
+         *     (`code: byot_trunk_passwords_unavailable`): save without a password, or contact support. Or
+         *     the console is being updated (`code: byot_trunk_writes_paused`): try again in a few minutes.
+         *     Nothing was changed.
          */
         ByotTrunkPasswordsUnavailable: {
             headers: {
@@ -10824,12 +12002,20 @@ export interface components {
         SipTrunkIpId: string;
         /** @description The destination's id. */
         SipTrunkTargetId: string;
+        /** @description The Teams trunk's `id`. */
+        TeamsTrunkId: string;
+        /** @description The Teams trunk user's `id`. */
+        TeamsTrunkUserId: string;
         /** @description The trunk's `id`. */
         ByotTrunkId: string;
         /** @description The route's `id`. */
         OutboundRouteId: string;
         /** @description The verified caller ID's `id`. */
         VerifiedCallerIdId: string;
+        /** @description The Teams connection's `id`. */
+        TeamsConnectionId: string;
+        /** @description The Teams PBX user's `id`. */
+        TeamsPbxUserId: string;
         /**
          * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
          *     own reference. The same key and body return the first answer; a different body on a used
@@ -10914,7 +12100,7 @@ export interface operations {
              *     *Your request is well-formed and you may not have it.*
              *
              *     - `unauthorized_client` — **two causes wear this code.** Either your credentials are
-             *       good and no active grant matches (for this tenant, or for the customer you named — a
+             *       good and no active grant matches on an active account (for this tenant, or for the customer you named — a
              *       request that named no `tenant` at all lands here too, word for word, when your client
              *       holds no active grant to resolve: one endpoint, one no-grant answer); **or** your
              *       client is not configured for the `client_credentials` grant type at all, which is a
@@ -11450,6 +12636,18 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /**
+             * @description The fax waits to send (`fax_cancel_first`), or a call of it is up (`fax_on_call`).
+             *     Nothing was purged.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -11496,6 +12694,27 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The fax waits to send (`fax_cancel_first`). Cancel it first. Nothing was changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "fax_cancel_first",
+                     *           "title": "Cancel the fax first",
+                     *           "detail": "Cancel the fax first. A fax that waits to send cannot be archived."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
             422: components["responses"]["UnprocessableDocument"];
             429: components["responses"]["RateLimited"];
         };
@@ -11745,7 +12964,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The call has been answered, or the fax has already finished. */
+            /** @description The fax has already finished (delivered, partial, failed or cancelled). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11757,9 +12976,9 @@ export interface operations {
                      *         {
                      *           "status": "409",
                      *           "title": "Fax not cancellable",
-                     *           "detail": "That fax's call has already been answered.",
+                     *           "detail": "This fax is already delivered and cannot be cancelled.",
                      *           "meta": {
-                     *             "reason": "answered"
+                     *             "reason": "terminal"
                      *           }
                      *         }
                      *       ]
@@ -14887,6 +16106,565 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    listTeamsTrunks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 * @example -createdAt
+                 */
+                sort?: string;
+                /** @description The Teams trunks of this Teams connection. */
+                "filter[teamsConnection]"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Teams trunks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createTeamsTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "teams-trunks",
+                 *         "attributes": {
+                 *           "name": "Main",
+                 *           "emergencyNumber": "+14155550100"
+                 *         },
+                 *         "relationships": {
+                 *           "teamsConnection": {
+                 *             "data": {
+                 *               "type": "teams-connections",
+                 *               "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["TeamsTrunkCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The setup runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "teams-trunks",
+                     *         "id": "4b0f2e71-3c8d-5e5f-9a12-b3c4d5e6f708",
+                     *         "attributes": {
+                     *           "name": "Main",
+                     *           "hostname": "harbor-7k2q9x.trunk.signlar.com",
+                     *           "emergencyNumber": "+14155550100",
+                     *           "status": "setting_up",
+                     *           "createdAt": "2026-12-11T15:00:03Z",
+                     *           "updatedAt": "2026-12-11T15:00:03Z"
+                     *         },
+                     *         "relationships": {
+                     *           "teamsConnection": {
+                     *             "data": {
+                     *               "type": "teams-connections",
+                     *               "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                     *             }
+                     *           },
+                     *           "sipTrunk": {
+                     *             "data": {
+                     *               "type": "sip-trunks",
+                     *               "id": "0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/teams-trunks/4b0f2e71-3c8d-5e5f-9a12-b3c4d5e6f708"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The Teams connection is not ready (`code: teams_trunk_refused`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_trunk_refused",
+                     *           "title": "Teams trunk not ready",
+                     *           "detail": "Teams calling for this customer is not ready yet. Finish the connection first."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The name is taken, or the emergency number has no E911 address (`code: validation_failed`),
+             *     or the document is not valid.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getTeamsTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk's `id`. */
+                teamsTrunk: components["parameters"]["TeamsTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams trunk. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeamsTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk's `id`. */
+                teamsTrunk: components["parameters"]["TeamsTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. The removal runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkDocumentResponse"];
+                };
+            };
+            /** @description The removal was already done when the answer was written. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            /** @description The removal is recorded but was not queued (`code: teams_trunk_removal_not_queued`). Send the same request again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "503",
+                     *           "code": "teams_trunk_removal_not_queued",
+                     *           "title": "Not removed yet",
+                     *           "detail": "Not removed yet. Remove it again."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
+    updateTeamsTrunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk's `id`. */
+                teamsTrunk: components["parameters"]["TeamsTrunkId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "teams-trunks",
+                 *         "id": "4b0f2e71-3c8d-5e5f-9a12-b3c4d5e6f708",
+                 *         "attributes": {
+                 *           "emergencyNumber": null
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["TeamsTrunkUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The Teams trunk, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The trunk is being removed (`code: teams_trunk_refused`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /** @description The number has no E911 address, or another member was sent (`code: validation_failed`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listTeamsTrunkUsers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 * @example -createdAt
+                 */
+                sort?: string;
+                /** @description The Teams trunk users of this customer (its `id` in `/v1/customers`). */
+                "filter[customer]"?: string;
+                /** @description The Teams trunk users of this Teams trunk. */
+                "filter[teamsTrunk]"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Teams trunk users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkUserCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createTeamsTrunkUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "teams-trunk-users",
+                 *         "attributes": {
+                 *           "teamsUser": "main-menu@harbordental.example",
+                 *           "kind": "auto_attendant",
+                 *           "defaultNumber": "+14155550100",
+                 *           "forwardedNumbers": []
+                 *         },
+                 *         "relationships": {
+                 *           "teamsTrunk": {
+                 *             "data": {
+                 *               "type": "teams-trunks",
+                 *               "id": "4b0f2e71-3c8d-5e5f-9a12-b3c4d5e6f708"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["TeamsTrunkUserCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The setup runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "teams-trunk-users",
+                     *         "id": "5c1a3f82-4d9e-5f60-ab23-c4d5e6f70819",
+                     *         "attributes": {
+                     *           "teamsUser": "main-menu@harbordental.example",
+                     *           "kind": "auto_attendant",
+                     *           "defaultNumber": "+14155550100",
+                     *           "forwardedNumbers": [],
+                     *           "status": "setting_up",
+                     *           "readyAt": null,
+                     *           "createdAt": "2026-12-11T15:01:03Z",
+                     *           "updatedAt": "2026-12-11T15:01:03Z"
+                     *         },
+                     *         "relationships": {
+                     *           "teamsTrunk": {
+                     *             "data": {
+                     *               "type": "teams-trunks",
+                     *               "id": "4b0f2e71-3c8d-5e5f-9a12-b3c4d5e6f708"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/teams-trunk-users/5c1a3f82-4d9e-5f60-ab23-c4d5e6f70819"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkUserDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The Teams user is on a trunk already (`code: teams_trunk_user_exists`), or the trunk or the
+             *     connection is not ready (`code: teams_trunk_refused`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_trunk_user_exists",
+                     *           "title": "Teams user already on a trunk",
+                     *           "detail": "main-menu@harbordental.example is already on the Teams trunk Main. A Teams user is on one trunk at a time: remove it there first.",
+                     *           "source": {
+                     *             "pointer": "/data/attributes/teamsUser"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The Teams user cannot get phone calls in Teams, the kind does not fit it, or a number is not
+             *     free (`code: validation_failed`), or the document is not valid.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description The list of Teams users could not be read just now (`code: teams_users_unavailable`). Send the same request again later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
+    getTeamsTrunkUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk user's `id`. */
+                teamsTrunkUser: components["parameters"]["TeamsTrunkUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams trunk user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkUserDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeamsTrunkUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams trunk user's `id`. */
+                teamsTrunkUser: components["parameters"]["TeamsTrunkUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. The removal runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsTrunkUserDocumentResponse"];
+                };
+            };
+            /** @description The removal was already done when the answer was written. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            /** @description The removal is recorded but was not queued (`code: teams_trunk_removal_not_queued`). Send the same request again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
     listByotTrunks: {
         parameters: {
             query?: {
@@ -15158,7 +16936,7 @@ export interface operations {
                  *           "prefix": "16292589668",
                  *           "entries": [
                  *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
-                 *             "telimatic"
+                 *             "platform"
                  *           ]
                  *         }
                  *       }
@@ -15278,7 +17056,7 @@ export interface operations {
                  *       "data": {
                  *         "type": "outbound-route-checks",
                  *         "attributes": {
-                 *           "number": "+16292589668"
+                 *           "number": "16292589668"
                  *         }
                  *       }
                  *     }
@@ -15287,7 +17065,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The route that matches, or none (then the call goes to `telimatic`). */
+            /** @description The route that matches, or none (then the call goes to `platform`). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15299,8 +17077,9 @@ export interface operations {
                      *         "type": "outbound-route-checks",
                      *         "id": "16292589668",
                      *         "attributes": {
-                     *           "number": "+16292589668",
+                     *           "number": "16292589668",
                      *           "prefix": "16292589668",
+                     *           "emergency": false,
                      *           "entries": [
                      *             {
                      *               "kind": "trunk",
@@ -15309,8 +17088,8 @@ export interface operations {
                      *               "active": true
                      *             },
                      *             {
-                     *               "kind": "telimatic",
-                     *               "name": "Telimatic termination",
+                     *               "kind": "platform",
+                     *               "name": "Platform carrier blend",
                      *               "active": true
                      *             }
                      *           ]
@@ -15349,7 +17128,7 @@ export interface operations {
                      *         "attributes": {
                      *           "entries": [
                      *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
-                     *             "telimatic"
+                     *             "platform"
                      *           ],
                      *           "callerFormat": "e164",
                      *           "createdAt": "2026-12-09T15:04:05.000000Z",
@@ -15382,7 +17161,7 @@ export interface operations {
                  *         "attributes": {
                  *           "entries": [
                  *             "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f",
-                 *             "telimatic"
+                 *             "platform"
                  *           ],
                  *           "callerFormat": "e164"
                  *         }
@@ -15743,27 +17522,12 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Phone-system users still show this number (`code: caller_id_in_use`). Nothing was removed. */
+            /** @description The caller ID is the only reason for an E911 address of the customer (`code: caller_id_has_e911_address`), or phone-system users still show it or a SIP trunk uses it as its emergency caller ID (`code: caller_id_in_use`, with `meta.subscriberCount` or `meta.trunkCount`). Nothing was removed. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "errors": [
-                     *         {
-                     *           "status": "409",
-                     *           "code": "caller_id_in_use",
-                     *           "title": "Caller ID in use",
-                     *           "detail": "4 users show +14155550142. Change the caller ID of these users first.",
-                     *           "meta": {
-                     *             "subscriberCount": 4
-                     *           }
-                     *         }
-                     *       ]
-                     *     }
-                     */
                     "application/vnd.api+json": components["schemas"]["ErrorDocument"];
                 };
             };
@@ -16231,6 +17995,693 @@ export interface operations {
                      *           "status": "503",
                      *           "title": "Phone system not updated",
                      *           "detail": "+15105550119 is verified, but the phone system was not updated. Send the same request again."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
+    listTeamsConnections: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 * @example -createdAt
+                 */
+                sort?: string;
+                /** @description The connection of this customer (its `id` in `/v1/customers`). */
+                "filter[customer]"?: string;
+                /** @description The connections with this status. Another value is refused with a 400. */
+                "filter[status]"?: components["schemas"]["TeamsConnectionStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Teams connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "type": "teams-connections",
+                     *           "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d",
+                     *           "attributes": {
+                     *             "status": "granting_consent",
+                     *             "consentsGranted": 2,
+                     *             "adminEmail": "it@harbordental.example",
+                     *             "linkSentAt": "2026-12-04T15:02:11Z",
+                     *             "linkExpiresAt": "2026-12-11T15:02:11Z",
+                     *             "failureReason": null,
+                     *             "createdAt": "2026-12-04T15:00:03Z",
+                     *             "updatedAt": "2026-12-04T15:09:40Z"
+                     *           },
+                     *           "relationships": {
+                     *             "customer": {
+                     *               "data": {
+                     *                 "type": "customers",
+                     *                 "id": "0198c4a1-3c4d-7e5f-9061-2b3c4d5e6f70"
+                     *               }
+                     *             }
+                     *           },
+                     *           "links": {
+                     *             "self": "https://api.example.com/v1/teams-connections/6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": {
+                     *           "size": 25,
+                     *           "nextCursor": null
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["TeamsConnectionCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createTeamsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "teams-connections",
+                 *         "relationships": {
+                 *           "customer": {
+                 *             "data": {
+                 *               "type": "customers",
+                 *               "id": "0198c4a1-3c4d-7e5f-9061-2b3c4d5e6f70"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["TeamsConnectionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The setup runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "teams-connections",
+                     *         "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d",
+                     *         "attributes": {
+                     *           "status": "setting_up",
+                     *           "consentsGranted": 0,
+                     *           "adminEmail": null,
+                     *           "linkSentAt": null,
+                     *           "linkExpiresAt": null,
+                     *           "failureReason": null,
+                     *           "createdAt": "2026-12-04T15:00:03Z",
+                     *           "updatedAt": "2026-12-04T15:00:03Z"
+                     *         },
+                     *         "relationships": {
+                     *           "customer": {
+                     *             "data": {
+                     *               "type": "customers",
+                     *               "id": "0198c4a1-3c4d-7e5f-9061-2b3c4d5e6f70"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/teams-connections/6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["TeamsConnectionDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description A missing scope or permission, a credential or person of one customer, or Teams calling
+             *     is not available on this platform yet (`code: teams_not_available`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "403",
+                     *           "code": "teams_not_available",
+                     *           "title": "Teams calling not available",
+                     *           "detail": "Teams calling is not available on this platform yet."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The customer has a Teams connection already (`code: teams_connection_exists`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_connection_exists",
+                     *           "title": "Teams calling already on",
+                     *           "detail": "Teams calling is already on for this customer. Read the connection to see where its setup is.",
+                     *           "source": {
+                     *             "pointer": "/data/relationships/customer"
+                     *           },
+                     *           "meta": {
+                     *             "teamsConnection": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getTeamsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams connection's `id`. */
+                teamsConnection: components["parameters"]["TeamsConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsConnectionDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeamsConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams connection's `id`. */
+                teamsConnection: components["parameters"]["TeamsConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. The connection, with `status` `removing`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsConnectionDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description A Teams trunk or a Teams user still uses the connection (`code: teams_connection_in_use`).
+             *     `meta.trunks` and `meta.users` count them.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_connection_in_use",
+                     *           "title": "Teams connection in use",
+                     *           "detail": "1 Teams trunk still uses the connection. Remove them first, then remove the connection.",
+                     *           "meta": {
+                     *             "trunks": 1,
+                     *             "users": 0
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The connection is `removing`, but its work did not start (`code: teams_removal_not_queued`).
+             *     Send the same request again.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+        };
+    };
+    sendTeamsConsentLink: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Your own key for this request: 1 to 255 printable ASCII characters, such as a UUID or your
+                 *     own reference. The same key and body return the first answer; a different body on a used
+                 *     key is refused.
+                 * @example 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The Teams connection's `id`. */
+                teamsConnection: components["parameters"]["TeamsConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "adminEmail": "it@harbordental.example"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ConsentLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description The connection. The email is queued. */
+            202: {
+                headers: {
+                    /** @description `true` when this is the stored answer to an earlier request with the same `Idempotency-Key`. Absent on a fresh answer. */
+                    "Idempotent-Replay"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsConnectionDocumentResponse"];
+                };
+            };
+            /**
+             * @description The body has a member this request does not know (`code: unknown_member`), or the
+             *     `Idempotency-Key` is missing (`code: idempotency_key_required`) or is not 1 to 255
+             *     printable ASCII characters (`code: idempotency_key_invalid`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description A missing scope or permission, a credential or person of one customer, or Teams calling
+             *     is not available on this platform yet (`code: teams_not_available`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The connection is not waiting for its admin (`code: teams_connection_not_waiting`): its
+             *     setup is not ready for the email yet, it stopped, or the admin approved everything. Or
+             *     the first request with this `Idempotency-Key` is still running
+             *     (`code: idempotency_key_in_use`): retry after `Retry-After` with the SAME key.
+             */
+            409: {
+                headers: {
+                    /** @description Sent with `idempotency_key_in_use` only. Seconds to wait before the retry. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_connection_not_waiting",
+                     *           "title": "Not waiting for the Microsoft admin",
+                     *           "detail": "The Microsoft admin has already approved Teams calling for this customer."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description `adminEmail` is not an email address (`code: validation_failed`). Or the
+             *     `Idempotency-Key` was used with a different body (`code: idempotency_key_reused`).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "422",
+                     *           "code": "validation_failed",
+                     *           "title": "Invalid request",
+                     *           "detail": "adminEmail must be the email address of the customer's Microsoft admin.",
+                     *           "source": {
+                     *             "pointer": "/adminEmail"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listTeamsPbxUsers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 * @example -createdAt
+                 */
+                sort?: string;
+                /** @description The Teams PBX users of this customer (its `id` in `/v1/customers`). */
+                "filter[customer]"?: string;
+                /** @description The Teams PBX users of this Teams connection. */
+                "filter[teamsConnection]"?: string;
+                /** @description The Teams PBX users with this status. Another value is refused with a 400. */
+                "filter[status]"?: components["schemas"]["TeamsPbxUserStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of Teams PBX users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsPbxUserCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createTeamsPbxUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "teams-pbx-users",
+                 *         "attributes": {
+                 *           "teamsUser": "d.whitfield@harbordental.example",
+                 *           "extension": "102"
+                 *         },
+                 *         "relationships": {
+                 *           "teamsConnection": {
+                 *             "data": {
+                 *               "type": "teams-connections",
+                 *               "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["TeamsPbxUserCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. The setup runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "teams-pbx-users",
+                     *         "id": "3a9e1f60-2b7c-5d4e-8f01-a2b3c4d5e6f7",
+                     *         "attributes": {
+                     *           "teamsUser": "d.whitfield@harbordental.example",
+                     *           "extension": "102",
+                     *           "number": "+14155550142",
+                     *           "numberExtension": null,
+                     *           "status": "setting_up",
+                     *           "readyAt": null,
+                     *           "createdAt": "2026-12-11T15:00:03Z",
+                     *           "updatedAt": "2026-12-11T15:00:03Z"
+                     *         },
+                     *         "relationships": {
+                     *           "teamsConnection": {
+                     *             "data": {
+                     *               "type": "teams-connections",
+                     *               "id": "6d1f3c2a-5b4e-5a7d-9c8b-1e2f3a4b5c6d"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/teams-pbx-users/3a9e1f60-2b7c-5d4e-8f01-a2b3c4d5e6f7"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["TeamsPbxUserDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The Teams user or the extension is taken (`code: teams_pbx_user_exists`), or the Teams
+             *     connection is not ready (`code: teams_connection_not_ready`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "teams_pbx_user_exists",
+                     *           "title": "Teams user already assigned",
+                     *           "detail": "Extension 102 is already assigned to d.whitfield@harbordental.example.",
+                     *           "source": {
+                     *             "pointer": "/data/attributes/extension"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The Teams user cannot get phone calls in Teams, or the extension is not a person of the
+             *     phone system or has no number (`code: validation_failed`), or the document is not valid.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getTeamsPbxUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams PBX user's `id`. */
+                teamsPbxUser: components["parameters"]["TeamsPbxUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Teams PBX user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsPbxUserDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteTeamsPbxUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Teams PBX user's `id`. */
+                teamsPbxUser: components["parameters"]["TeamsPbxUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. The removal runs after the answer. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["TeamsPbxUserDocumentResponse"];
+                };
+            };
+            /** @description The removal was already done when the answer was written. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            /** @description The removal is recorded but was not queued (`code: teams_removal_not_queued`). Send the same request again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "503",
+                     *           "code": "teams_removal_not_queued",
+                     *           "title": "Not removed yet",
+                     *           "detail": "Not removed yet. Remove it again."
                      *         }
                      *       ]
                      *     }
@@ -17265,8 +19716,8 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /**
              * @description The number belongs to nobody (`Not assigned`), or a state refuses the removal:
-             *     `Still in the PBX`, `Still routed`, `Still registered for e911`. `title` says which, and
-             *     `detail` names the step that clears it.
+             *     `Still in the PBX`, `Still routed`, `Still registered for e911`, `Number is a trunk
+             *     caller ID`. `title` says which, and `detail` names the step that clears it.
              */
             409: {
                 headers: {
@@ -17758,6 +20209,137 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    updatePbxNumber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The PBX number's id. */
+                pbxNumber: components["parameters"]["PbxNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "pbx-numbers",
+                 *         "id": "0198c7a2-4a10-7d33-8e21-0a1b2c3d4e5f",
+                 *         "attributes": {
+                 *           "destination": {
+                 *             "type": "call_queue",
+                 *             "queue": "600",
+                 *             "announcement": "callers_ahead"
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PbxNumberUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The phone system took the change. The PBX number, with your open request in `destinationChange`. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PbxNumberDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The number cannot change now: it is not `active` (`pbx_number_not_active`), the phone
+             *     system does not hold it (`pbx_number_missing`), the phone system shows it in another
+             *     customer's phone system (`pbx_number_held_by_another_domain`), it has two rules made in
+             *     the phone system (`pbx_number_has_two_rules`), or it rings by time of day, set in the
+             *     phone system (`pbx_number_by_time_of_day`: a later release replaces such a rule).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "pbx_number_not_active",
+                     *           "title": "Number not in the phone system yet",
+                     *           "detail": "+13025550100 is not in the PBX yet: it is still being added, or its add failed. Its destination can change when it is in the PBX."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The request names something this phone system does not have (`destination_target_unknown`),
+             *     an outside number that is not a phone number (`destination_number_not_valid`), a type that
+             *     is not available yet, or nothing to change (both `validation_failed`). `source.pointer`
+             *     names the member.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "422",
+                     *           "code": "destination_target_unknown",
+                     *           "title": "Destination not found",
+                     *           "detail": "This PBX has no call queue 601. Choose one from the list.",
+                     *           "source": {
+                     *             "pointer": "/data/attributes/destination"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            /** @description The phone system refused the change, or no attempt of the request reached it (`phone_system_unavailable`). Nothing changed. Send the same request again after `Retry-After` seconds. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The request to the phone system may have reached it, and no answer says what it did
+             *     (`destination_not_confirmed`): it timed out after it was sent, or the phone system
+             *     answered with an error after an attempt that may have reached it. It is not known whether
+             *     the change was applied. Read `GET /v1/pbx-numbers/{pbxNumber}` in a minute: `destination`
+             *     is read from our copy of the phone system, which follows it, usually within seconds, and
+             *     `destinationChange` holds your request until the copy shows it. If `destination` shows
+             *     your change, it was applied; if not, send the same request again (it is safe). The webhook
+             *     events `pbx_change.confirmed` and `pbx_change.stalled` also tell you the result.
+             */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
         };
     };
     retryPbxNumber: {
@@ -19325,7 +21907,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The phone system is still in use, or busy. Nothing was changed. */
+            /** @description The customer has E911 addresses, or the phone system is still in use or busy. Nothing was changed. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22435,6 +25017,171 @@ export interface operations {
                  *     }
                  */
                 "application/json": components["schemas"]["CallTranscriptAvailableEvent"];
+            };
+        };
+        responses: {
+            /** @description Any 2XX means you accepted it. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onVoicemailTranscriptCreated: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "eventId": "6f1c2b8e-0a4d-5e7f-9b3a-1c2d3e4f5a6b",
+                 *       "type": "pbx.voicemail_transcript.created",
+                 *       "occurredAt": "2026-12-11T15:30:41+00:00",
+                 *       "data": {
+                 *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["VoicemailTranscriptCreatedEvent"];
+            };
+        };
+        responses: {
+            /** @description Any 2XX means you accepted it. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onVoicemailCreated: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "eventId": "9c3e2a71-4b5d-5e6f-8a9b-0c1d2e3f4a5b",
+                 *       "type": "pbx.voicemail.created",
+                 *       "occurredAt": "2026-12-11T15:30:12+00:00",
+                 *       "data": {
+                 *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["VoicemailEvent"];
+            };
+        };
+        responses: {
+            /** @description Any 2XX means you accepted it. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onVoicemailSaved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "eventId": "1a2b3c4d-5e6f-5a7b-8c9d-0e1f2a3b4c5d",
+                 *       "type": "pbx.voicemail.saved",
+                 *       "occurredAt": "2026-12-11T16:02:47+00:00",
+                 *       "data": {
+                 *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["VoicemailEvent"];
+            };
+        };
+        responses: {
+            /** @description Any 2XX means you accepted it. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onVoicemailDeleted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "eventId": "2b3c4d5e-6f7a-5b8c-9d0e-1f2a3b4c5d6e",
+                 *       "type": "pbx.voicemail.deleted",
+                 *       "occurredAt": "2026-12-11T16:05:03+00:00",
+                 *       "data": {
+                 *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["VoicemailEvent"];
+            };
+        };
+        responses: {
+            /** @description Any 2XX means you accepted it. */
+            "2XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onVoicemailPurged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "eventId": "3c4d5e6f-7a8b-5c9d-8e0f-2a3b4c5d6e7f",
+                 *       "type": "pbx.voicemail.purged",
+                 *       "occurredAt": "2026-12-13T03:00:41+00:00",
+                 *       "data": {
+                 *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["VoicemailEvent"];
             };
         };
         responses: {
