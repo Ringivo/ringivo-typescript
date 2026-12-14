@@ -3058,15 +3058,6 @@ export interface ByotTrunkPeer {
   /** A DNS name or an IPv4 address. */
   readonly host: string | null;
   readonly port: number | null;
-  /** `udp` or `tcp`. */
-  readonly transport: string | null;
-  readonly raw: RawJson;
-}
-
-/** Your monthly rate for a trunk. `amount` is a decimal string (`"200.00"`). */
-export interface MonthlyCharge {
-  readonly amount: string | null;
-  readonly currency: string | null;
   readonly raw: RawJson;
 }
 
@@ -3074,7 +3065,9 @@ export interface MonthlyCharge {
  * A BYOT ("bring your own trunk") trunk: a SIP trunk between this platform
  * and YOUR carrier. An `outbound` trunk takes your customers' calls to your
  * carrier's `peers`; an `inbound` trunk takes calls from your carrier's
- * `sources`. Each has two addresses of its own, one in each region.
+ * `sources`. A trunk with `dedicatedAddresses` has two addresses of its
+ * own, one in each region (`addresses`); any other uses the shared addresses
+ * of its direction (`addresses` is `null`).
  *
  * The password is never read back: `hasPassword` says whether one is set.
  * `peers`, `username`, `relayHeaders` and `staticHeaders` belong to an
@@ -3086,8 +3079,21 @@ export interface ByotTrunk {
   readonly name: string | null;
   /** `outbound` or `inbound`. It never changes. */
   readonly direction: string | null;
-  /** The trunk's name on the wire: `r-` and 10 characters. */
+  /** Our name for the trunk on the wire: `r-` and 10 characters. */
   readonly label: string | null;
+  /**
+   * The trunk's host name. Inbound: your carrier sends calls to it.
+   * Outbound: the host of the From and P-Asserted-Identity headers of the
+   * trunk's calls.
+   */
+  readonly hostname: string | null;
+  /** `true`: the trunk has its own two addresses. `false`: it uses the shared ones. It never changes. */
+  readonly dedicatedAddresses: boolean | null;
+  /** The trunk's one SIP transport: `udp`, `tcp` or `tls`. */
+  readonly transport: string | null;
+  /** Outbound TLS trunks only: `true` when the check of your carrier's certificate is off. */
+  readonly skipCertificateCheck: boolean | null;
+  /** The trunk's own two addresses, one in each region. `null` on the shared addresses. */
   readonly addresses: readonly ByotTrunkAddress[] | null;
   readonly peers: readonly ByotTrunkPeer[] | null;
   /** The IPv4 addresses and ranges an inbound trunk takes calls from, as `a.b.c.d/nn`. */
@@ -3102,9 +3108,11 @@ export interface ByotTrunk {
   readonly relayHeaders: readonly string[] | null;
   /** The headers added to every call to the trunk, name to value. */
   readonly staticHeaders: Readonly<Record<string, string>> | null;
-  /** An inactive trunk is skipped in every route, and keeps its addresses and its charge. */
+  /**
+   * An inactive outbound trunk is skipped in every route; an inactive
+   * inbound trunk takes no call. It keeps its addresses.
+   */
   readonly active: boolean | null;
-  readonly monthlyCharge: MonthlyCharge | null;
   readonly createdAt: Date | null;
   readonly updatedAt: Date | null;
   readonly raw: RawJson;
@@ -3112,7 +3120,6 @@ export interface ByotTrunk {
 
 export function byotTrunkFromResource(resource: RawJson): ByotTrunk {
   const attributes = nested(resource, "attributes") ?? {};
-  const charge = nested(attributes, "monthlyCharge");
   const headers = nested(attributes, "staticHeaders");
 
   return Object.freeze({
@@ -3120,6 +3127,10 @@ export function byotTrunkFromResource(resource: RawJson): ByotTrunk {
     name: text(attributes, "name"),
     direction: text(attributes, "direction"),
     label: text(attributes, "label"),
+    hostname: text(attributes, "hostname"),
+    dedicatedAddresses: boolean(attributes, "dedicatedAddresses"),
+    transport: text(attributes, "transport"),
+    skipCertificateCheck: boolean(attributes, "skipCertificateCheck"),
     addresses: recordList(attributes, "addresses", (item) =>
       Object.freeze({ region: text(item, "region"), address: text(item, "address"), raw: item }),
     ),
@@ -3127,7 +3138,6 @@ export function byotTrunkFromResource(resource: RawJson): ByotTrunk {
       Object.freeze({
         host: text(item, "host"),
         port: integer(item, "port"),
-        transport: text(item, "transport"),
         raw: item,
       }),
     ),
@@ -3146,10 +3156,6 @@ export function byotTrunkFromResource(resource: RawJson): ByotTrunk {
             ),
           ),
     active: boolean(attributes, "active"),
-    monthlyCharge:
-      charge === null
-        ? null
-        : Object.freeze({ amount: text(charge, "amount"), currency: text(charge, "currency"), raw: charge }),
     createdAt: instant(attributes.createdAt),
     updatedAt: instant(attributes.updatedAt),
     raw: resource,

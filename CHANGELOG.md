@@ -45,11 +45,17 @@
   number) and `subscribers(id)` (those users) complete it. Needs
   `caller-ids:read` / `caller-ids:write`.
 - **BYOT trunks: `client.byotTrunks`.** SIP trunks between this platform and
-  your own carrier, `outbound` or `inbound`, each with two addresses of its
-  own. `list({ direction? })`, `get()`, `create()` (charged monthly; sends an
-  `Idempotency-Key`, the same on every retry, and `active`, which defaults to
-  `true`), `update()` (a sparse PATCH; `password: null` and `username: null`
-  clear) and `delete()`. Needs `byot-trunks:read` / `byot-trunks:write`.
+  your own carrier, `outbound` or `inbound`, on the shared addresses of their
+  direction or, with `dedicatedAddresses: true` on the create, on two
+  addresses of their own. `list({ direction? })`, `get()`, `create()`
+  (charged monthly; sends an `Idempotency-Key`, the same on every retry, and
+  `active`, which defaults to `true`; `dedicatedAddresses`, `transport` and
+  `skipCertificateCheck` only when you name them), `update()` (a sparse
+  PATCH; `password: null` and `username: null` clear) and `delete()`. A trunk
+  has one `transport` (`udp`, `tcp` or `tls`) for all its peers; an outbound
+  TLS trunk can skip the certificate check (`skipCertificateCheck`).
+  `ByotTrunk` reads `hostname`, `dedicatedAddresses`, `transport` and
+  `skipCertificateCheck`. Needs `byot-trunks:read` / `byot-trunks:write`.
 - **Outbound routes: `client.outboundRoutes`.** Which outbound trunk a call
   tries, by the prefix of the number. `list({ prefix?, trunk? })` (`prefix: ""`
   finds the default route), `get()`, `create()` (sends an `Idempotency-Key`),
@@ -71,13 +77,12 @@
 - **`phoneNumbers.update(id, { notes })`** sets or clears your own note on a
   number (`numbers:assign`), and `PhoneNumber.notes` reads it.
 - New types `VerifiedCallerId`, `CallerIdSubscriber`, `ByotTrunk`,
-  `ByotTrunkAddress`, `ByotTrunkPeer`, `MonthlyCharge`, `OutboundRoute`,
+  `ByotTrunkAddress`, `ByotTrunkPeer`, `OutboundRoute`,
   `OutboundRouteCheck`, `OutboundRouteCheckEntry`,
   `OutboundRouteReplaceResult` and `EmergencyRoute`, each with `raw`, and the
   option types of each new method.
-- The vendored API description is the current one (upstream revision
-  4cb205a). Besides the operations above, it adds the region preferences
-  `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
+- The vendored API description is the current one. Besides the operations
+  above, it adds the region preferences `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
   them now), `serviceStreet2` on a port order, and `staticHeaders` on a SIP
   trunk; the last two are readable on `raw` and are not yet named by this
   package. It also adds error codes and changes some descriptions. Every

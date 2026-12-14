@@ -990,26 +990,37 @@ can go. `update()` changes the label only.
 A BYOT ("bring your own trunk") trunk is a SIP trunk between this platform
 and your own carrier. An `outbound` trunk takes your customers' calls to your
 carrier's `peers`. An `inbound` trunk takes calls from your carrier's
-`sources`. Each trunk has two addresses of its own, one in each region: give
-both to your carrier. A trunk has a monthly charge from the moment it is
-made.
+`sources`. A trunk uses the shared addresses of its direction, unless you
+create it with `dedicatedAddresses: true`: then it has two addresses of its
+own, one in each region (`addresses`): give both to your carrier. The shared
+addresses are offered only where your provider's edges of that direction
+take them, and an outbound trunk on them needs a `username` and a
+`password`. A trunk has a monthly charge from the moment it is made.
 
 ```ts
 const trunk = await client.byotTrunks.create({
   name: "Example carrier",
   direction: "outbound",
-  peers: [{ host: "sip.carrier.example", transport: "tcp" }],
+  dedicatedAddresses: true,
+  transport: "tcp",
+  peers: [{ host: "sip.carrier.example" }],
   calledNumberFormat: "+e164",
   callingNumberFormat: "+e164",
 });
 console.log(trunk.addresses); // [{ region: "us-east", address: … }, { region: "us-west", … }]
 ```
 
+`transport` is the trunk's one SIP transport (`udp`, the API's default,
+`tcp` or `tls`), for every peer. An outbound TLS trunk checks your carrier's
+certificate; `skipCertificateCheck: true` turns that check off for a carrier
+with a private or self-signed certificate. `hostname` is the trunk's name.
+
 A create carries an `Idempotency-Key`, which the API requires: yours, or a
 fresh UUID, and the same key on each retry, so a retry never makes (and
-charges) a second trunk. `direction` never changes. `peers`, `username`,
-`password` and the two header lists are for an outbound trunk, and `sources`
-is for an inbound one. An `update()` sends only the members you name; a list
+charges) a second trunk. `direction` and `dedicatedAddresses` never change.
+`peers`, `skipCertificateCheck` and the two header lists are for an outbound
+trunk, and `sources` is for an inbound one; an inbound trunk can ask your
+carrier for digest authentication with a `username` and a `password`. An `update()` sends only the members you name; a list
 you send replaces the stored one; `password: null` removes the password, and
 `username: null` removes both. The password is never read back: `hasPassword`
 says whether one is set. A trunk that a route or the emergency route names
@@ -2024,7 +2035,7 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `isRetryable(error)` | — | Whether the API's contract allows the same call again. |
 
 `AppPage`, `AppPageValue`, `ByotTrunk`, `ByotTrunkAddress`, `ByotTrunkPeer`,
-`CallerIdSubscriber`, `EmergencyRoute`, `MonthlyCharge`, `OutboundRoute`,
+`CallerIdSubscriber`, `EmergencyRoute`, `OutboundRoute`,
 `OutboundRouteCheck`, `OutboundRouteCheckEntry`, `OutboundRouteReplaceResult`,
 `VerifiedCallerId`,
 `CallRecord`, `CallRecordPage`, `Customer`, `CustomerPage`, `Fax`,

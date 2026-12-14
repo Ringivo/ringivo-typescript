@@ -8,9 +8,20 @@
  *     const trunk = await client.byotTrunks.create({
  *       name: "Example carrier",
  *       direction: "outbound",
- *       peers: [{ host: "sip.carrier.example", transport: "tcp" }],
+ *       dedicatedAddresses: true,
+ *       transport: "tcp",
+ *       peers: [{ host: "sip.carrier.example" }],
  *     });
  *     trunk.addresses; // the trunk's own two addresses: give both to your carrier
+ *
+ * -- SHARED OR DEDICATED ADDRESSES ------------------------------------------
+ * A trunk uses the shared addresses of its direction, with every other such
+ * trunk, unless you pass `dedicatedAddresses: true` on the create: then it
+ * has two addresses of its own, one in each region (`addresses`). The shared
+ * addresses are offered only where your provider's edges of that direction
+ * take them (an `UnprocessableEntityError` on `dedicatedAddresses`
+ * otherwise). An outbound trunk on the shared addresses needs a `username`
+ * and a `password`. `hostname` is the trunk's name on the wire.
  *
  * -- A CREATE CHARGES, AND CARRIES A KEY ------------------------------------
  * A trunk has a monthly charge, which starts when it is made. The API
@@ -20,11 +31,14 @@
  * `idempotencyKey` to retry a create whose answer you never saw.
  *
  * -- WHAT IS REFUSED ---------------------------------------------------------
- * `direction` never changes. `peers`, `username`, `password` and the two
- * header lists are for an outbound trunk, `sources` for an inbound one: a
- * member of the other direction is an `UnprocessableEntityError`, as is a
- * peer or source in a private range, a source wider than `/24`, or a
- * password with no username (`source.pointer` names the member). Your 21st
+ * `direction` and `dedicatedAddresses` never change. `peers`,
+ * `skipCertificateCheck` and the two header lists are for an outbound trunk,
+ * `sources` for an inbound one: a member of the other direction is an
+ * `UnprocessableEntityError`, as is a peer or source in a private range, a
+ * source wider than `/18`, a username with no password or a password with
+ * no username, `tls` where your provider's edges do not take it, or
+ * `skipCertificateCheck: true` on a UDP or TCP trunk (`source.pointer` names
+ * the member). Your 21st
  * trunk is refused (`byot_trunk_limit_reached`). A `ConflictError` names
  * what clashes in its `code`: `byot_addresses_exhausted` (no address free;
  * nothing was made or charged), `byot_trunk_in_route` (a route names the
@@ -44,17 +58,31 @@ import { pathSegment } from "./pathSegment.js";
 
 type CreateRequest = components["schemas"]["ByotTrunkCreateRequest"];
 type UpdateRequest = components["schemas"]["ByotTrunkUpdateRequest"];
+type CreateAttributes = CreateRequest["data"]["attributes"];
+/** The members a create leaves out unless named, though the spec gives each a default. */
+type DefaultedMember = "dedicatedAddresses" | "transport" | "skipCertificateCheck";
+type CreateBody = {
+  data: {
+    type: CreateRequest["data"]["type"];
+    attributes: Omit<CreateAttributes, DefaultedMember> & Partial<Pick<CreateAttributes, DefaultedMember>>;
+  };
+};
 
 /** How a number is written on the wire: `+e164` (`+17014339304`), `e164` (`17014339304`) or `nanp10` (`7014339304`). */
 export type NumberFormat = "+e164" | "e164" | "nanp10";
 
 /** One host of your carrier, as a create or an update takes it. */
 export interface ByotTrunkPeerSettings {
-  /** A DNS name or an IPv4 address. A name must resolve, and each of its addresses is checked. */
+  /**
+   * A DNS name or an IPv4 address. A name must resolve, and each of its
+   * addresses is checked. On a TLS trunk, a DNS name only.
+   */
   host: string;
-  /** 1 to 65535. With no port and no transport, the name is resolved as SIP does (SRV, then A). */
+  /**
+   * 1 to 65535. With no port, the name is resolved as SIP does: the SRV
+   * record of the trunk's `transport`, then the A record.
+   */
   port?: number;
-  transport?: "udp" | "tcp";
 }
 
 /** What `byotTrunks.list()` accepts. */
@@ -79,15 +107,34 @@ export interface ByotTrunkSettings {
   /** Outbound only, 1 to 8 hosts, tried in order. On an update the list replaces the stored one. */
   peers?: ByotTrunkPeerSettings[];
   /**
-   * Inbound only, 1 to 16 IPv4 addresses or ranges (`/24` to `/32`) your
+   * Inbound only, 1 to 16 IPv4 addresses or ranges (`/18` to `/32`) your
    * carrier sends calls from. On an update the list replaces the stored one.
    */
   sources?: string[];
+  /**
+   * The trunk's one SIP transport: `udp` (the API's default on a create),
+   * `tcp` or `tls`. `tls` only where your provider's edges of that direction
+   * take it. A change away from `tls` also turns `skipCertificateCheck` off.
+   */
+  transport?: "udp" | "tcp" | "tls";
+  /**
+   * Outbound TLS trunks only. `true` skips the check of your carrier's
+   * certificate (a private or self-signed one); the calls are still
+   * encrypted. Left out on a create, the check is on.
+   */
+  skipCertificateCheck?: boolean;
   calledNumberFormat?: NumberFormat;
   callingNumberFormat?: NumberFormat;
-  /** Outbound only. Sent only when your carrier asks. `null` removes it and the password. */
+  /**
+   * Outbound: sent when your carrier asks. Inbound: the username we ask
+   * your carrier for (digest authentication). Goes with a password. `null`
+   * removes it and the password.
+   */
   username?: string | null;
-  /** Outbound only, 8 to 128 characters, never read back. Needs a username. `null` removes it. */
+  /**
+   * 8 to 128 characters (inbound: at least 12), never read back. Goes with
+   * a username. `null` with `username: null` removes both.
+   */
   password?: string | null;
   /**
    * Outbound only: up to 5 `X-` header names, or patterns with one `*`,
@@ -101,7 +148,10 @@ export interface ByotTrunkSettings {
    * the call.
    */
   staticHeaders?: Record<string, string>;
-  /** An inactive trunk is skipped in every route, and keeps its addresses and its charge. */
+  /**
+   * An inactive outbound trunk is skipped in every route; an inactive inbound
+   * trunk takes no call. It keeps its addresses.
+   */
   active?: boolean;
 }
 
@@ -110,6 +160,12 @@ export interface CreateByotTrunkOptions extends ByotTrunkSettings {
   name: string;
   /** `outbound` needs `peers`; `inbound` needs `sources`. It never changes. */
   direction: "outbound" | "inbound";
+  /**
+   * `true` for two addresses of the trunk's own, one in each region. Left
+   * out (or `false`), the trunk uses the shared addresses of its direction.
+   * It never changes.
+   */
+  dedicatedAddresses?: boolean;
   /**
    * Your key for this create, sent as the `Idempotency-Key` header: 1 to 255
    * printable ASCII characters. **A fresh UUID is made when you pass none.**
@@ -167,13 +223,19 @@ export class ByotTrunks {
   async create(options: CreateByotTrunkOptions, requestOptions?: RequestOptions): Promise<ByotTrunk> {
     // `active` IS ALWAYS SENT. The spec gives it `default: true`, which
     // openapi-typescript renders as a NON-optional member, so spelling the
-    // spec's own default is the reading that needs no cast, and it says the
-    // same thing to the server as leaving it out.
-    const body: CreateRequest = {
+    // spec's own default says the same thing to the server as leaving it out.
+    //
+    // `dedicatedAddresses`, `transport` and `skipCertificateCheck` have a
+    // spec default too, and are sent ONLY WHEN NAMED: the API refuses
+    // `skipCertificateCheck` on an inbound trunk even when it is `false`, so
+    // spelling its default would break every inbound create. `CreateBody`
+    // makes the three optional again, and the cast below is only that.
+    const body: CreateBody = {
       data: {
         type: "byot-trunks",
         attributes: {
           ...trunkAttributes(options),
+          ...(options.dedicatedAddresses !== undefined ? { dedicatedAddresses: options.dedicatedAddresses } : {}),
           name: options.name,
           direction: options.direction,
           active: options.active ?? true,
@@ -187,7 +249,7 @@ export class ByotTrunks {
       // answers the first create again rather than making (and charging) a
       // second trunk.
       params: { header: { "Idempotency-Key": options.idempotencyKey ?? globalThis.crypto.randomUUID() } },
-      body,
+      body: body as CreateRequest,
     });
     return byotTrunkFromResource(dataObject(data));
   }
@@ -221,7 +283,7 @@ export class ByotTrunks {
 
   /**
    * Delete a trunk. It stops sending calls at once, its monthly charge ends,
-   * and its addresses go back to the pool. A `ConflictError` while a route
+   * and a dedicated trunk's addresses go back to the pool. A `ConflictError` while a route
    * (`byot_trunk_in_route`) or your emergency route
    * (`byot_trunk_in_emergency_route`) names it: change those first.
    *
@@ -258,11 +320,16 @@ function trunkAttributes(options: ByotTrunkSettings): Writable {
   if (options.active !== undefined) {
     attributes.active = options.active;
   }
+  if (options.transport !== undefined) {
+    attributes.transport = options.transport;
+  }
+  if (options.skipCertificateCheck !== undefined) {
+    attributes.skipCertificateCheck = options.skipCertificateCheck;
+  }
   if (options.peers !== undefined) {
     attributes.peers = options.peers.map((peer) => ({
       host: peer.host,
       ...(peer.port !== undefined ? { port: peer.port } : {}),
-      ...(peer.transport !== undefined ? { transport: peer.transport } : {}),
     }));
   }
   if (options.sources !== undefined) {
