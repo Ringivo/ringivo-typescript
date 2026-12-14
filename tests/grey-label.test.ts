@@ -232,7 +232,9 @@ describe("the spec neutralizer (scripts/neutralize-spec.mjs)", () => {
   it("takes every spelling of the platform's name out, keeps the sense, and changes nothing on a second run", async () => {
     // @ts-expect-error a plain .mjs script with no declarations
     const { neutralize } = (await import("../scripts/neutralize-spec.mjs")) as { neutralize: (text: string) => string };
-    const name = rot13("Gryvzngvp");
+    // rot13() above maps lowercase only, so the capital is added after.
+    const lower = rot13("gryvzngvp");
+    const name = lower.charAt(0).toUpperCase() + lower.slice(1);
     const text = [
       `connected to ${name} over SIP. ${name} support can revoke it.`,
       `calls go to the ${name} emergency carrier; entries: [trunk-1, ${name.toLowerCase()}]`,
