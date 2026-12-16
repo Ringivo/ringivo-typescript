@@ -2560,6 +2560,12 @@ export interface SipTrunk {
   readonly codecs: readonly string[] | null;
   /** `null` on a `static` trunk, which never registers. */
   readonly registration: SipTrunkRegistration | null;
+  /**
+   * Which feature owns the trunk: `teams` (a Teams trunk, changed only on
+   * `teamsTrunks`), `webex`, or `null` for your own trunk. Every change of a
+   * trunk that a feature owns is refused with a `PermissionDeniedError`.
+   */
+  readonly managedBy: string | null;
   /** `null` for now: the API does not send this relationship's id yet. Read it from `raw` when it does. */
   readonly customerId: string | null;
   readonly createdAt: Date | null;
@@ -2591,6 +2597,7 @@ export function sipTrunkFromResource(resource: RawJson): SipTrunk {
     registration: registration
       ? Object.freeze({ state: text(registration, "state"), raw: registration })
       : null,
+    managedBy: text(attributes, "managedBy"),
     customerId: relationshipId(resource, "customer"),
     createdAt: instant(attributes.createdAt),
     updatedAt: instant(attributes.updatedAt),

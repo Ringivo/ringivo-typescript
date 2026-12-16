@@ -155,7 +155,7 @@ describe("voicemails.list", () => {
     expect(first?.durationSeconds).toBe(44);
     expect(first?.forwardedFrom).toBeNull();
     expect(first?.transcriptStatus).toBe("available");
-    // The list serves none of the three: null means "not served here".
+    // The list serves neither: null means "not served here".
     expect(first?.contentType).toBeNull();
     expect(first?.contentUrl).toBeNull();
     expect(Object.isFrozen(first)).toBe(true);

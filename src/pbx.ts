@@ -897,8 +897,8 @@ export class PbxVoicemails {
    *
    * **NOT PAGED**: the API reads a mailbox whole, up to 200 messages in each
    * state, and `VoicemailList.truncated` is `true` when a state held more.
-   * The items carry no audio link and no transcript turns; read one with
-   * `get()` for those. An empty `data` array is a normal answer.
+   * The items carry no audio link; read one with `get()` for it. An empty
+   * `data` array is a normal answer.
    *
    * A subscriber that is not yours answers **404** `not_found`, the same as
    * one that does not exist.
@@ -927,8 +927,8 @@ export class PbxVoicemails {
    *
    * `key` is the `key` of a `list()` item: the file name without `.wav`. The
    * answer carries `contentUrl` (a new five-minute link on every read;
-   * `download()` follows it) and `segments`. Every read writes an audit entry
-   * that names your credential.
+   * `download()` follows it). Every read writes an audit entry that names
+   * your credential.
    *
    * **A 404 says which nothing**: `code === "voicemail_not_found"` when the
    * mailbox holds no voicemail with that key now (a deleted one stays one or
@@ -950,7 +950,8 @@ export class PbxVoicemails {
    *
    * `text` is the words of the message, with no speaker labels, and an empty
    * string when nobody spoke. It is never the phone system's own transcript.
-   * Every read writes an audit entry that names your credential.
+   * A read that returns words writes an audit entry that names your
+   * credential.
    *
    * **There is one only when `transcriptStatus` is `available`.** For a
    * message we did not transcribe (`none`) the API answers 404 with
@@ -959,7 +960,8 @@ export class PbxVoicemails {
    * `pbx.voicemail_transcript.created` webhook says when. A 404
    * `voicemail_not_found` means the mailbox holds no voicemail with that key
    * now (the transcript goes with the message), `not_found` that no
-   * subscriber of yours has that id.
+   * subscriber of yours has that id, or that the transcript cannot be read
+   * now (ask again later).
    *
    * Needs `pbx-voicemails:read`.
    */

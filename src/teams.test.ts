@@ -161,6 +161,46 @@ describe("teamsConnections", () => {
     expect(connection?.linkExpiresAt).toEqual(new Date("2026-12-17T15:00:00Z"));
   });
 
+  it("reads one with a GET on its path, and reads every member", async () => {
+    const calls = new Calls();
+    const failed = {
+      ...CONNECTION,
+      attributes: { ...CONNECTION.attributes, status: "failed", consentsGranted: 2, failureReason: "The route for calls could not be set up." },
+    };
+    server.use(
+      http.get(`${BASE_URL}/v1/teams-connections/${CONNECTION_ID}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: failed });
+      }),
+    );
+
+    const connection = await client().teamsConnections.get(CONNECTION_ID);
+
+    expect(calls.count).toBe(1);
+    expect(connection).toEqual({
+      id: CONNECTION_ID,
+      status: "failed",
+      consentsGranted: 2,
+      adminEmail: "it@harbordental.example",
+      linkSentAt: new Date("2026-12-10T15:00:00Z"),
+      linkExpiresAt: new Date("2026-12-17T15:00:00Z"),
+      failureReason: "The route for calls could not be set up.",
+      customerId: CUSTOMER_ID,
+      createdAt: new Date("2026-12-10T14:00:00Z"),
+      updatedAt: new Date("2026-12-10T15:00:00Z"),
+      idempotentReplay: null,
+      raw: failed,
+    });
+  });
+
+  it("reads the connection a create answers", async () => {
+    server.use(http.post(`${BASE_URL}/v1/teams-connections`, () => HttpResponse.json({ data: CONNECTION }, { status: 202 })));
+
+    const connection = await client().teamsConnections.create({ customer: CUSTOMER_ID });
+
+    expect(connection).toMatchObject({ id: CONNECTION_ID, status: "waiting_for_admin", customerId: CUSTOMER_ID });
+  });
+
   it("sends the consent link as flat JSON with a fresh Idempotency-Key, the same on its resend", async () => {
     const calls = new Calls();
     server.use(
@@ -222,6 +262,18 @@ describe("teamsConnections", () => {
     expect((error as ConflictError).code).toBe("teams_connection_in_use");
     expect(calls.count).toBe(1);
   });
+
+  it("reads a delete answered 202 as the connection removing", async () => {
+    server.use(
+      http.delete(`${BASE_URL}/v1/teams-connections/${CONNECTION_ID}`, () =>
+        HttpResponse.json({ data: { ...CONNECTION, attributes: { ...CONNECTION.attributes, status: "removing" } } }, { status: 202 }),
+      ),
+    );
+
+    const connection = await client().teamsConnections.delete(CONNECTION_ID);
+
+    expect(connection).toMatchObject({ id: CONNECTION_ID, status: "removing" });
+  });
 });
 
 describe("teamsPbxUsers", () => {
@@ -267,9 +319,15 @@ describe("teamsPbxUsers", () => {
       }),
     );
 
-    const page = await client().teamsPbxUsers.list({ teamsConnection: CONNECTION_ID, status: "ready", pageSize: 10 });
+    const page = await client().teamsPbxUsers.list({
+      customer: CUSTOMER_ID,
+      teamsConnection: CONNECTION_ID,
+      status: "ready",
+      pageSize: 10,
+    });
 
     expect(Object.fromEntries(calls.last.url.searchParams)).toEqual({
+      "filter[customer]": CUSTOMER_ID,
       "filter[teamsConnection]": CONNECTION_ID,
       "filter[status]": "ready",
       "page[size]": "10",
@@ -305,6 +363,58 @@ describe("teamsPbxUsers", () => {
     server.use(http.delete(`${BASE_URL}/v1/teams-pbx-users/${PBX_USER_ID}`, () => new HttpResponse(null, { status: 204 })));
 
     await expect(client().teamsPbxUsers.delete(PBX_USER_ID)).resolves.toBeNull();
+  });
+
+  it("reads one with a GET on its path, and reads every member", async () => {
+    const calls = new Calls();
+    const ready = { ...PBX_USER, attributes: { ...PBX_USER.attributes, status: "ready", readyAt: "2026-12-11T10:03:00Z" } };
+    server.use(
+      http.get(`${BASE_URL}/v1/teams-pbx-users/${PBX_USER_ID}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: ready });
+      }),
+    );
+
+    const user = await client().teamsPbxUsers.get(PBX_USER_ID);
+
+    expect(calls.count).toBe(1);
+    expect(user).toEqual({
+      id: PBX_USER_ID,
+      teamsUser: "d.whitfield@harbordental.example",
+      extension: "102",
+      number: "+14155550100",
+      numberExtension: "102",
+      status: "ready",
+      readyAt: new Date("2026-12-11T10:03:00Z"),
+      teamsConnectionId: CONNECTION_ID,
+      createdAt: new Date("2026-12-11T10:00:00Z"),
+      updatedAt: new Date("2026-12-11T10:00:00Z"),
+      raw: ready,
+    });
+  });
+});
+
+describe("a Teams create carries no key", () => {
+  it.each([
+    [
+      "teamsPbxUsers",
+      "teams-pbx-users",
+      (c: Ringivo) => c.teamsPbxUsers.create({ teamsConnection: CONNECTION_ID, teamsUser: "a@b.example", extension: "103" }),
+    ],
+    ["teamsTrunks", "teams-trunks", (c: Ringivo) => c.teamsTrunks.create({ teamsConnection: CONNECTION_ID, name: "Main" })],
+  ])("so %s.create() is sent once against a 503", async (_name, path, create) => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${BASE_URL}/v1/${path}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ errors: [{ status: "503" }] }, { status: 503, headers: { "Retry-After": "0" } });
+      }),
+    );
+
+    await expect(create(client())).rejects.toThrow();
+
+    expect(calls.count).toBe(1);
+    expect(calls.last.request.headers.get("idempotency-key")).toBeNull();
   });
 });
 
@@ -363,17 +473,53 @@ describe("teamsTrunks", () => {
         if (calls.count === 1) {
           return HttpResponse.json({ errors: [{ status: "500" }] }, { status: 500, headers: { "Retry-After": "0" } });
         }
-        return HttpResponse.json({ data: { ...TRUNK, attributes: { ...TRUNK.attributes, emergencyNumber: null } } });
+        return HttpResponse.json({ data: { ...TRUNK, attributes: { ...TRUNK.attributes, emergencyNumber: "+14155550199" } } });
       }),
     );
 
-    const trunk = await client().teamsTrunks.update(TRUNK_ID, { emergencyNumber: null });
+    const trunk = await client().teamsTrunks.update(TRUNK_ID, { emergencyNumber: "+14155550199" });
 
     expect(calls.count).toBe(2);
     expect(JSON.parse(calls.last.body)).toEqual({
-      data: { type: "teams-trunks", id: TRUNK_ID, attributes: { emergencyNumber: null } },
+      data: { type: "teams-trunks", id: TRUNK_ID, attributes: { emergencyNumber: "+14155550199" } },
     });
-    expect(trunk.emergencyNumber).toBeNull();
+    expect(trunk).toMatchObject({ id: TRUNK_ID, emergencyNumber: "+14155550199" });
+  });
+
+  it("reads one with a GET on its path, and reads every member", async () => {
+    const calls = new Calls();
+    server.use(
+      http.get(`${BASE_URL}/v1/teams-trunks/${TRUNK_ID}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: TRUNK });
+      }),
+    );
+
+    const trunk = await client().teamsTrunks.get(TRUNK_ID);
+
+    expect(calls.count).toBe(1);
+    expect(trunk).toEqual({
+      id: TRUNK_ID,
+      name: "Main",
+      hostname: "harbor-7k2q9x.trunk.example",
+      emergencyNumber: "+14155550100",
+      status: "ready",
+      teamsConnectionId: CONNECTION_ID,
+      sipTrunkId: SIP_TRUNK_ID,
+      createdAt: new Date("2026-12-11T10:00:00Z"),
+      updatedAt: new Date("2026-12-11T10:05:00Z"),
+      raw: TRUNK,
+    });
+  });
+
+  it("reads a delete answered 202 as the trunk removing", async () => {
+    server.use(
+      http.delete(`${BASE_URL}/v1/teams-trunks/${TRUNK_ID}`, () =>
+        HttpResponse.json({ data: { ...TRUNK, attributes: { ...TRUNK.attributes, status: "removing" } } }, { status: 202 }),
+      ),
+    );
+
+    await expect(client().teamsTrunks.delete(TRUNK_ID)).resolves.toMatchObject({ id: TRUNK_ID, status: "removing" });
   });
 
   it("lists by connection, and resolves a delete answered 204 to null", async () => {
@@ -437,13 +583,36 @@ describe("teamsTrunkUsers", () => {
 
     const user = await client().teamsTrunkUsers.get(TRUNK_USER_ID);
 
-    expect(user).toMatchObject({
+    expect(user).toEqual({
+      id: TRUNK_USER_ID,
+      teamsUser: "main-menu@harbordental.example",
       kind: "auto_attendant",
       defaultNumber: "+14155550100",
       forwardedNumbers: ["+14155550101", "+14155550102"],
+      status: "ready",
+      readyAt: new Date("2026-12-11T10:07:00Z"),
       teamsTrunkId: TRUNK_ID,
+      createdAt: new Date("2026-12-11T10:06:00Z"),
+      updatedAt: new Date("2026-12-11T10:07:00Z"),
+      raw: TRUNK_USER,
     });
-    expect(user.readyAt).toEqual(new Date("2026-12-11T10:07:00Z"));
+  });
+
+  it("reads the user a create answers, and resolves a delete answered 204 to null", async () => {
+    server.use(
+      http.post(`${BASE_URL}/v1/teams-trunk-users`, () => HttpResponse.json({ data: TRUNK_USER }, { status: 202 })),
+      http.delete(`${BASE_URL}/v1/teams-trunk-users/${TRUNK_USER_ID}`, () => new HttpResponse(null, { status: 204 })),
+    );
+
+    const user = await client().teamsTrunkUsers.create({
+      teamsTrunk: TRUNK_ID,
+      teamsUser: "main-menu@harbordental.example",
+      kind: "auto_attendant",
+      defaultNumber: "+14155550100",
+    });
+
+    expect(user).toMatchObject({ id: TRUNK_USER_ID, teamsTrunkId: TRUNK_ID });
+    await expect(client().teamsTrunkUsers.delete(TRUNK_USER_ID)).resolves.toBeNull();
   });
 
   it("lists by trunk and customer, and reads a delete answered 202 as removing", async () => {
@@ -479,5 +648,54 @@ describe("teamsTrunkUsers", () => {
 
     await expect(client().teamsTrunkUsers.get("")).rejects.toThrow("a Teams trunk user id is required");
     expect(calls.count).toBe(0);
+  });
+});
+
+type TeamsListCall = (c: Ringivo, options: { sort?: string; before?: string; pageSize?: number }) => AsyncIterable<{ id: string }>;
+
+describe("a Teams list", () => {
+  const lists: [string, string, { id: string }, TeamsListCall][] = [
+    ["teamsConnections", "teams-connections", CONNECTION, (c, options) => c.teamsConnections.list(options)],
+    ["teamsPbxUsers", "teams-pbx-users", PBX_USER, (c, options) => c.teamsPbxUsers.list(options)],
+    ["teamsTrunks", "teams-trunks", TRUNK, (c, options) => c.teamsTrunks.list(options)],
+    ["teamsTrunkUsers", "teams-trunk-users", TRUNK_USER, (c, options) => c.teamsTrunkUsers.list(options)],
+  ];
+
+  it.each(lists)("%s walks to the next page with page[after], keeping sort", async (_name, path, item, list) => {
+    const calls = new Calls();
+    server.use(
+      http.get(`${BASE_URL}/v1/${path}`, async ({ request }) => {
+        await calls.record(request);
+        const nextCursor = calls.count === 1 ? "cursor-2" : null;
+        return HttpResponse.json({ data: [item], meta: { page: { size: 1, nextCursor } } });
+      }),
+    );
+
+    const ids: string[] = [];
+    for await (const each of list(client(), { sort: "-createdAt", pageSize: 1 })) {
+      ids.push(each.id);
+    }
+
+    expect(ids).toEqual([item.id, item.id]);
+    expect(calls.all.map((call) => call.url.searchParams.get("page[after]"))).toEqual([null, "cursor-2"]);
+    expect(calls.all.map((call) => call.url.searchParams.get("sort"))).toEqual(["-createdAt", "-createdAt"]);
+  });
+
+  it.each(lists)("%s sends before, and reads one page", async (_name, path, item, list) => {
+    const calls = new Calls();
+    server.use(
+      http.get(`${BASE_URL}/v1/${path}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: [item], meta: { page: { size: 25, nextCursor: "cursor-2" } } });
+      }),
+    );
+
+    const ids: string[] = [];
+    for await (const each of list(client(), { before: "cursor-0" })) {
+      ids.push(each.id);
+    }
+
+    expect(ids).toEqual([item.id]);
+    expect(Object.fromEntries(calls.last.url.searchParams)).toEqual({ "page[before]": "cursor-0" });
   });
 });

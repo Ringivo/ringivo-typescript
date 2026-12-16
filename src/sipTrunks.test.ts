@@ -97,6 +97,18 @@ describe("sipTrunks", () => {
     expect(row?.createdAt).toEqual(new Date("2026-11-01T10:00:00.000Z"));
   });
 
+  it("reads which feature manages a trunk, and null for your own", async () => {
+    server.use(
+      http.get(`${BASE_URL}/v1/sip-trunks`, () =>
+        HttpResponse.json({ data: [trunk({ managedBy: "teams" }), trunk()], meta: { page: { nextCursor: null } } }),
+      ),
+    );
+
+    const page = await client().sipTrunks.list();
+
+    expect(page.data.map((row) => row.managedBy)).toEqual(["teams", null]);
+  });
+
   it("creates with a JSON:API document naming the customer, sent once", async () => {
     const calls = new Calls();
     server.use(

@@ -999,7 +999,7 @@ create it with `dedicatedAddresses: true`: then it has two addresses of its
 own, one in each region (`addresses`): give both to your carrier. The shared
 addresses are offered only where your provider's edges of that direction
 take them, and an outbound trunk on them needs a `username` and a
-`password`. A trunk has a monthly charge from the moment it is made.
+`password`.
 
 ```ts
 const trunk = await client.byotTrunks.create({
@@ -1020,8 +1020,8 @@ certificate; `skipCertificateCheck: true` turns that check off for a carrier
 with a private or self-signed certificate. `hostname` is the trunk's name.
 
 A create carries an `Idempotency-Key`, which the API requires: yours, or a
-fresh UUID, and the same key on each retry, so a retry never makes (and
-charges) a second trunk. `direction` and `dedicatedAddresses` never change.
+fresh UUID, and the same key on each retry, so a retry never makes a second
+trunk. `direction` and `dedicatedAddresses` never change.
 `peers`, `skipCertificateCheck` and the two header lists are for an outbound
 trunk, and `sources` is for an inbound one; an inbound trunk can ask your
 carrier for digest authentication with a `username` and a `password`. An `update()` sends only the members you name; a list
@@ -1092,7 +1092,7 @@ await client.teamsConnections.sendConsentLink(connection.id, { adminEmail: "it@c
 await client.teamsPbxUsers.create({ teamsConnection: connection.id, teamsUser: "dana@clinic.example", extension: "102" });
 
 // Or a number straight to a Teams auto attendant, with no phone system:
-const trunk = await client.teamsTrunks.create({ teamsConnection: connection.id, name: "Main", emergencyNumber: null });
+const trunk = await client.teamsTrunks.create({ teamsConnection: connection.id, name: "Main", emergencyNumber: "+14155550100" });
 // read it until status is "ready"
 await client.teamsTrunkUsers.create({
   teamsTrunk: trunk.id,
@@ -1102,8 +1102,8 @@ await client.teamsTrunkUsers.create({
 });
 ```
 
-**Every write answers 202.** A create answers the resource `setting_up` and a
-delete answers it `removing`: the work runs after the answer. Read it again
+**Every create and delete answers 202.** A create answers the resource
+`setting_up` and a delete answers it `removing`: the work runs after the answer. Read it again
 until `status` is `ready`, or until a read is a `NotFoundError` (the removal is
 done). A delete answered 204 was already done and resolves to `null`.
 `failed` means a step stopped; support has the details.
@@ -1118,8 +1118,10 @@ The deletes, `teamsTrunks.update()` and the reads are resent like any read.
 **A Teams trunk** sends numbers straight to Teams: to a person, an auto
 attendant or a call queue. It is also a SIP trunk, read only on `sipTrunks`.
 `emergencyNumber` is the number every 911 and 933 call of the trunk shows (one
-of the customer's numbers with an E911 address), or `null` for the caller ID
-of each call; `teamsTrunks.update()` changes it and nothing else. Each Teams
+of the customer's numbers with an E911 address), or `null` (also when left
+off) for the caller ID of each call: then a 911 call from a number with no E911
+address is an unregistered 911 call, and each one costs a fee.
+`teamsTrunks.update()` changes it and nothing else. Each Teams
 trunk user costs a monthly fee from `readyAt` until its removal is done.
 
 Use a credential of your own account with `teams:read` and `teams:write`: a
@@ -2084,7 +2086,7 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.verifiedCallerIds.update(id, { label })` / `delete(id)` | `caller-ids:write` | Change the label; remove the caller ID (409 `caller_id_in_use` while users show it). |
 | `client.verifiedCallerIds.subscribers(id, { after?, before?, pageSize? })` | `caller-ids:read` | The phone-system users that show the number, as `CallerIdSubscriber`s. |
 | `client.byotTrunks.list({ direction?, after?, before?, pageSize? })` / `get(id)` | `byot-trunks:read` | Your SIP trunks to your own carrier. |
-| `client.byotTrunks.create({ name, direction, peers? \| sources?, …, idempotencyKey? })` / `update(id, { … })` / `delete(id)` | `byot-trunks:write` | Make a trunk (charged monthly; sends an `Idempotency-Key`), a sparse PATCH, delete. |
+| `client.byotTrunks.create({ name, direction, peers? \| sources?, …, idempotencyKey? })` / `update(id, { … })` / `delete(id)` | `byot-trunks:write` | Make a trunk (sends an `Idempotency-Key`), a sparse PATCH, delete. |
 | `client.outboundRoutes.list({ prefix?, trunk?, after?, before?, pageSize? })` / `get(id)` | `outbound-routes:read` | Your routes, by prefix; `prefix: ""` finds the default route. |
 | `client.outboundRoutes.create({ prefix, entries, note?, idempotencyKey? })` / `update(id, { entries?, note? })` / `delete(id)` | `outbound-routes:write` | Add a route (sends an `Idempotency-Key`), a sparse PATCH, delete. |
 | `client.outboundRoutes.replace(routes)` | `outbound-routes:write` | Replace every prefix route in one PUT. The counts, as an `OutboundRouteReplaceResult`. |

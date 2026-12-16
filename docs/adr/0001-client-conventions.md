@@ -45,7 +45,7 @@ anthropic-sdk-typescript `ea8d7de`, stripe-node `6d5ed96` (all read
    `setEmergencyRoute()`), and a write that carries an `Idempotency-Key` the
    endpoint honours (`faxes.send()`, `pbx.subscribers.call()`,
    `verifiedCallerIds.sendCode()`, `byotTrunks.create()`,
-   `outboundRoutes.create()`). Never a POST without a key, unless the API's
+   `outboundRoutes.create()`, `teamsConnections.sendConsentLink()`). Never a POST without a key, unless the API's
    contract says a repeat changes nothing (the app page sets,
    `customers.setAppPage()`, `customers.setRoleAppPage()` and
    `pbx.subscribers.setAppPage()`: a whole replacement the API calls "safe to

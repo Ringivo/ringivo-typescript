@@ -16,7 +16,7 @@
  *     // the admin approves the four permissions; read it until status is "ready", then:
  *     await client.teamsPbxUsers.create({ teamsConnection: connection.id, teamsUser: "d@example.com", extension: "102" });
  *
- * -- EVERY WRITE ANSWERS 202 -------------------------------------------------
+ * -- EVERY CREATE AND DELETE ANSWERS 202 ------------------------------------
  * A create answers the resource `setting_up` and a delete answers it
  * `removing`: the work runs after the answer. Read it again until `status`
  * is `ready`, or until a read is a `NotFoundError` (the removal is done). A
@@ -142,15 +142,20 @@ export interface CreateTeamsTrunkOptions {
   name: string;
   /**
    * One of the customer's numbers with an E911 address (E.164), which every
-   * 911 and 933 call of the trunk shows; or `null` for the caller ID of each
-   * call. Left off, the API's default applies.
+   * 911 and 933 call of the trunk shows; or `null` (also when left off) for
+   * the caller ID of each call. With `null`, a 911 call from a number with no
+   * E911 address is an unregistered 911 call, and each one costs a fee.
    */
   emergencyNumber?: string | null;
 }
 
 /** What `teamsTrunks.update()` accepts: the emergency caller ID is the one member that changes. */
 export interface UpdateTeamsTrunkOptions {
-  /** One of the customer's numbers with an E911 address (E.164), or `null` for the caller ID of each call. */
+  /**
+   * One of the customer's numbers with an E911 address (E.164), or `null` for
+   * the caller ID of each call (a 911 call from a number with no E911 address
+   * is then an unregistered 911 call, and each one costs a fee).
+   */
   emergencyNumber: string | null;
 }
 

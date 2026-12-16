@@ -9,8 +9,8 @@
   on every retry), connect Teams users to extensions of the phone system
   (`teamsPbxUsers`), or send numbers straight to Teams with a Teams trunk
   (`teamsTrunks`, `teamsTrunkUsers`; `teamsTrunks.update()` sets the emergency
-  caller ID). Every write answers 202 with the resource `setting_up` or
-  `removing`; a delete answered 204 resolves to `null`. The creates are sent
+  caller ID). Every create and delete answers 202 with the resource
+  `setting_up` or `removing`; a delete answered 204 resolves to `null`. The creates are sent
   once. Needs `teams:read` / `teams:write`, on a credential of your own
   account. New types `TeamsConnection`, `TeamsPbxUser`, `TeamsTrunk`,
   `TeamsTrunkUser`, their options, `TeamsConnectionStatus` and
@@ -35,8 +35,10 @@
   `language` (a BCP 47 tag) and `createdAt`. There is one only when the
   voicemail's `transcriptStatus` is `available` (the values are `available`
   and `none`); otherwise it throws a `NotFoundError` with `code`
-  `voicemail_transcript_not_found`. The words are never on the `Voicemail`
-  itself, and the phone system's own transcript is never served. Needs
+  `voicemail_transcript_not_found`. A transcript is made about a minute after
+  the message was left, and the `pbx.voicemail_transcript.created` webhook
+  (with `subscriberId` and `key`) says when. The words are never on the
+  `Voicemail` itself, and the phone system's own transcript is never served. Needs
   `pbx-voicemails:read`. New type `VoicemailTranscript`.
 - **Save and delete a voicemail.** `pbx.voicemails.save(subscriberId, key)`
   saves a `new` message or restores a `deleted` one, and resolves to the
@@ -79,7 +81,7 @@
   your own carrier, `outbound` or `inbound`, on the shared addresses of their
   direction or, with `dedicatedAddresses: true` on the create, on two
   addresses of their own. `list({ direction? })`, `get()`, `create()`
-  (charged monthly; sends an `Idempotency-Key`, the same on every retry, and
+  (sends an `Idempotency-Key`, the same on every retry, and
   `active`, which defaults to `true`; `dedicatedAddresses`, `transport` and
   `skipCertificateCheck` only when you name them), `update()` (a sparse
   PATCH; `password: null` and `username: null` clear) and `delete()`. A trunk
@@ -114,9 +116,11 @@
   option types of each new method.
 - The vendored API description is upstream revision 9651bc2. Besides the
   operations above, it adds the region preferences `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
-  them now), `serviceStreet2` on a port order, and `staticHeaders` on a SIP
-  trunk; the last two are readable on `raw` and are not yet named by this
-  package. It also adds error codes and changes some descriptions. Every
+  them now), `serviceStreet2` on a port order, `staticHeaders` and a writable
+  `emergencyCallerId` on a SIP trunk, `active` on an outbound route (a
+  disabled route takes no calls) and `emergency` on a route check; these are
+  readable on `raw` and are not yet named by this package. `SipTrunk.managedBy`
+  is read (`teams`, `webex`, or `null` for your own trunk). It also adds error codes and changes some descriptions. Every
   operation a client credential can make still has a method
   (`tests/coverage.test.ts`).
 

@@ -23,9 +23,8 @@
  * otherwise). An outbound trunk on the shared addresses needs a `username`
  * and a `password`. `hostname` is the trunk's name on the wire.
  *
- * -- A CREATE CHARGES, AND CARRIES A KEY ------------------------------------
- * A trunk has a monthly charge, which starts when it is made. The API
- * REQUIRES an `Idempotency-Key` on a create; this client makes one per call
+ * -- A CREATE CARRIES A KEY -------------------------------------------------
+ * The API REQUIRES an `Idempotency-Key` on a create; this client makes one per call
  * when you pass none and sends the same key on every retry, so a resend
  * after no answer or a 5xx makes no second trunk. Pass your own
  * `idempotencyKey` to retry a create whose answer you never saw.
@@ -41,7 +40,7 @@
  * the member). Your 21st
  * trunk is refused (`byot_trunk_limit_reached`). A `ConflictError` names
  * what clashes in its `code`: `byot_addresses_exhausted` (no address free;
- * nothing was made or charged), `byot_trunk_in_route` (a route names the
+ * nothing was made), `byot_trunk_in_route` (a route names the
  * trunk; `errors[0].meta.routes` counts them) or
  * `byot_trunk_in_emergency_route`. A trunk that support manages refuses a
  * change or a delete with a `PermissionDeniedError`
@@ -210,9 +209,10 @@ export class ByotTrunks {
   }
 
   /**
-   * Make a trunk, with two addresses of its own, one in each region. Its
-   * monthly charge starts now. Sends an `Idempotency-Key` (yours, or a fresh
-   * UUID) and the same one on every retry.
+   * Make a trunk, on the shared addresses of its direction or, with
+   * `dedicatedAddresses: true`, on two addresses of its own. Sends an
+   * `Idempotency-Key` (yours, or a fresh UUID) and the same one on every
+   * retry.
    *
    * A password that cannot be stored now is a 503
    * `byot_trunk_passwords_unavailable`: nothing was made; save the trunk
@@ -282,8 +282,7 @@ export class ByotTrunks {
   }
 
   /**
-   * Delete a trunk. It stops sending calls at once, its monthly charge ends,
-   * and a dedicated trunk's addresses go back to the pool. A `ConflictError` while a route
+   * Delete a trunk. It stops sending calls at once, and a dedicated trunk's addresses go back to the pool. A `ConflictError` while a route
    * (`byot_trunk_in_route`) or your emergency route
    * (`byot_trunk_in_emergency_route`) names it: change those first.
    *

@@ -255,6 +255,44 @@ describe("pbxNumbers", () => {
     expect(updated.destinationChange).toBeNull();
   });
 
+  it("reads the caller ID prefix, the dates and the prefix of the open change", async () => {
+    const answer = resource("active") as { attributes: Record<string, unknown> };
+    answer.attributes = {
+      ...answer.attributes,
+      destination: { type: "user", user: "101", name: "Front desk", exists: true },
+      callerIdPrefix: "Main",
+      startDate: "2026-12-01",
+      endDate: "2027-01-31",
+      destinationChange: {
+        status: "stalled",
+        submittedAt: "2026-12-16T06:00:00Z",
+        destination: { type: "user", user: "102" },
+        callerIdPrefix: "Sales",
+      },
+    };
+    server.use(http.get(`${BASE_URL}/v1/pbx-numbers/${PBX_NUMBER_ID}`, () => HttpResponse.json({ data: answer })));
+
+    const pbxNumber = await client().pbxNumbers.get(PBX_NUMBER_ID);
+
+    expect(pbxNumber).toMatchObject({ callerIdPrefix: "Main", startDate: "2026-12-01", endDate: "2027-01-31" });
+    expect(pbxNumber.destinationChange).toMatchObject({ status: "stalled", callerIdPrefix: "Sales" });
+  });
+
+  it.each([
+    [{ type: "call_queue", queue: "600", announcement: "callers_ahead", name: "Support", exists: true }],
+    [{ type: "conference", bridge: "700", name: "Weekly", exists: true }],
+    [{ type: "forward", number: "+14155550123", name: null, exists: false }],
+  ])("reads every member of the destination %j", async (destination) => {
+    const answer = resource("active") as { attributes: Record<string, unknown> };
+    answer.attributes = { ...answer.attributes, destination };
+    server.use(http.get(`${BASE_URL}/v1/pbx-numbers/${PBX_NUMBER_ID}`, () => HttpResponse.json({ data: answer })));
+
+    const pbxNumber = await client().pbxNumbers.get(PBX_NUMBER_ID);
+
+    const absent = { type: null, user: null, queue: null, announcement: null, bridge: null, number: null, name: null, exists: null };
+    expect(pbxNumber.destination).toEqual({ ...absent, ...destination, raw: destination });
+  });
+
   it("refuses an empty id before anything is sent", async () => {
     await expect(client().pbxNumbers.update("", { callerIdPrefix: null })).rejects.toThrow(/PBX number id is required/);
     await expect(client().pbxNumbers.create({ phoneNumberId: "" })).rejects.toThrow(/phone number id is required/);

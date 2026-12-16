@@ -206,7 +206,7 @@ export interface RingivoOptions {
    * Only what is safe to send twice is retried: reads, deletes, the PATCH
    * updates, the PUTs of a whole state, the writes that carry an
    * `Idempotency-Key` (a fax send, click-to-dial, a caller ID code, a BYOT
-   * trunk or outbound route create), and a POST the API declares safe to
+   * trunk or outbound route create, a Teams consent link), and a POST the API declares safe to
    * repeat (an app page set, a caller ID verify, a route check). A create
    * without a key is sent once, because a lost answer may hide a row that
    * was made. Only transient answers are retried: no
