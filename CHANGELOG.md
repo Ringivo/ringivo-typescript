@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.30.1 (2026-12-16) — Fixed
+
+- 0.30.0 was never published to npm: a publish-test fix. The release job's
+  pack scan did not read the output of npm 12, so it stopped before the
+  publish. 0.30.1 is 0.30.0 with that test fixed; the package code is the
+  same. The 0.30.0 notes below are what 0.30.1 adds over 0.29.0.
+
 ## 0.30.0 (2026-12-16) — Added
 
 - **Microsoft Teams calling: `client.teamsConnections`, `client.teamsPbxUsers`,
