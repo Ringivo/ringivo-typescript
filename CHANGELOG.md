@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased — Added
+## 0.30.0 (2026-12-16) — Added
 
 - **Microsoft Teams calling: `client.teamsConnections`, `client.teamsPbxUsers`,
   `client.teamsTrunks` and `client.teamsTrunkUsers`.** Turn Teams calling on
