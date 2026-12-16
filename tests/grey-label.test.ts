@@ -196,14 +196,19 @@ describe("the published tarball", () => {
 
 // npm decides what the tarball holds (`files`, plus the README, the LICENSE
 // and package.json, which it always adds), so this asks npm, not a guess.
+// npm 11 and older print an array with one entry per package; npm 12 prints
+// an object keyed by the package name. The publish job runs the newest npm,
+// CI the npm of each Node, so both shapes are read.
 function packedFiles(): string[] {
   const out = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     cwd: ROOT,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
   });
-  const [pack] = JSON.parse(out) as { files: { path: string }[] }[];
-  return (pack?.files ?? []).map((file) => file.path);
+  const parsed = JSON.parse(out) as unknown;
+  const packs = (Array.isArray(parsed) ? parsed : Object.values(parsed as object)) as { files?: { path: string }[] }[];
+  expect(packs).toHaveLength(1);
+  return (packs[0]?.files ?? []).map((file) => file.path);
 }
 
 describe("every file npm packs", () => {
