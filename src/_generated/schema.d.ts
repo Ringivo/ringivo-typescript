@@ -4575,7 +4575,8 @@ export interface paths {
          *
          *     **404 when there is no transcript.** `voicemail_transcript_not_found`: we did not transcribe
          *     the message (the voicemail's `transcriptStatus` is `none`). It was left with transcription
-         *     off, before we transcribed voicemail, or a moment ago: `pbx.voicemail_transcript.created`
+         *     off, before we transcribed voicemail, or a moment ago, or we could not transcribe it:
+         *     `pbx.voicemail_transcript.created`
          *     tells you when one is made. `voicemail_not_found`: the mailbox holds no voicemail with that
          *     key now; the transcript goes with the message.
          *
