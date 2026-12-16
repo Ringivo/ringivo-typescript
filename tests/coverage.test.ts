@@ -118,6 +118,7 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   getPbxNumber: "pbxNumbers.get",
   deletePbxNumber: "pbxNumbers.delete",
   retryPbxNumber: "pbxNumbers.retry",
+  updatePbxNumber: "pbxNumbers.update",
 
   // ZTP devices
   listZtpDevices: "ztpDevices.list",
@@ -222,6 +223,26 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   saveVoicemail: "pbx.voicemails.save",
   deleteVoicemail: "pbx.voicemails.delete",
   downloadVoicemail: { reason: "SIGNED", note: "pbx.voicemails.download() follows the voicemail's link" },
+
+  // Microsoft Teams calling
+  listTeamsConnections: "teamsConnections.list",
+  createTeamsConnection: "teamsConnections.create",
+  getTeamsConnection: "teamsConnections.get",
+  deleteTeamsConnection: "teamsConnections.delete",
+  sendTeamsConsentLink: "teamsConnections.sendConsentLink",
+  listTeamsPbxUsers: "teamsPbxUsers.list",
+  createTeamsPbxUser: "teamsPbxUsers.create",
+  getTeamsPbxUser: "teamsPbxUsers.get",
+  deleteTeamsPbxUser: "teamsPbxUsers.delete",
+  listTeamsTrunks: "teamsTrunks.list",
+  createTeamsTrunk: "teamsTrunks.create",
+  getTeamsTrunk: "teamsTrunks.get",
+  updateTeamsTrunk: "teamsTrunks.update",
+  deleteTeamsTrunk: "teamsTrunks.delete",
+  listTeamsTrunkUsers: "teamsTrunkUsers.list",
+  createTeamsTrunkUser: "teamsTrunkUsers.create",
+  getTeamsTrunkUser: "teamsTrunkUsers.get",
+  deleteTeamsTrunkUser: "teamsTrunkUsers.delete",
 };
 
 // THE TWO FILES ARE READ AND PARSED ONCE, AT MODULE SCOPE, when Vitest collects this file. A parse of

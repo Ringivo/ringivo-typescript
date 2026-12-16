@@ -1,8 +1,10 @@
 /**
  * PBX numbers on the WIRE. Worth pinning: the create is a JSON:API document
- * naming the phone number as a RELATIONSHIP (there is no attribute to send),
- * it is sent once against a 503, and the model reads the phone system's
- * spelling of the number into `number`.
+ * naming the phone number as a RELATIONSHIP, with a destination only when one
+ * is named; it is sent once against a 503. The update is a sparse PATCH that
+ * the API calls safe to repeat, so it is resent after a 503. The model reads
+ * the phone system's spelling of the number into `number`, and the
+ * destination and the open change.
  */
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -172,7 +174,89 @@ describe("pbxNumbers", () => {
     expect(calls.count).toBe(1);
   });
 
+  it("creates with a destination and a caller ID prefix as attributes when they are named", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${BASE_URL}/v1/pbx-numbers`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: resource() }, { status: 201 });
+      }),
+    );
+
+    await client().pbxNumbers.create({
+      phoneNumberId: PHONE_NUMBER_ID,
+      destination: { type: "user", user: "101" },
+      callerIdPrefix: "Main",
+    });
+
+    expect(JSON.parse(calls.last.body).data.attributes).toEqual({
+      destination: { type: "user", user: "101" },
+      callerIdPrefix: "Main",
+    });
+  });
+
+  it("updates with a sparse PATCH, resends it after a 503, and reads the open change", async () => {
+    const calls = new Calls();
+    server.use(
+      http.patch(`${BASE_URL}/v1/pbx-numbers/${PBX_NUMBER_ID}`, async ({ request }) => {
+        await calls.record(request);
+        if (calls.count === 1) {
+          return HttpResponse.json(
+            { errors: [{ status: "503", code: "phone_system_unavailable" }] },
+            { status: 503, headers: { "Retry-After": "0" } },
+          );
+        }
+        const answer = resource("active") as { attributes: Record<string, unknown> };
+        answer.attributes = {
+          ...answer.attributes,
+          destination: { type: "user", user: "101", name: "Front desk", exists: true },
+          callerIdPrefix: null,
+          startDate: null,
+          endDate: null,
+          destinationChange: {
+            status: "submitted",
+            submittedAt: "2026-12-16T06:00:00Z",
+            destination: { type: "call_queue", queue: "600", announcement: "none" },
+            callerIdPrefix: null,
+          },
+        };
+        return HttpResponse.json({ data: answer }, { status: 202 });
+      }),
+    );
+
+    const updated = await client().pbxNumbers.update(PBX_NUMBER_ID, { destination: { type: "call_queue", queue: "600" } });
+
+    expect(calls.count).toBe(2);
+    expect(calls.last.request.headers.get("Content-Type")).toBe(JSONAPI);
+    expect(JSON.parse(calls.last.body)).toEqual({
+      data: { type: "pbx-numbers", id: PBX_NUMBER_ID, attributes: { destination: { type: "call_queue", queue: "600" } } },
+    });
+    expect(updated.destination).toMatchObject({ type: "user", user: "101", name: "Front desk", exists: true });
+    expect(updated.destinationChange).toMatchObject({
+      status: "submitted",
+      destination: { type: "call_queue", queue: "600", announcement: "none" },
+    });
+    expect(updated.destinationChange?.submittedAt).toEqual(new Date("2026-12-16T06:00:00Z"));
+  });
+
+  it("sends a null caller ID prefix as null, to take it away", async () => {
+    const calls = new Calls();
+    server.use(
+      http.patch(`${BASE_URL}/v1/pbx-numbers/${PBX_NUMBER_ID}`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: resource("active") }, { status: 202 });
+      }),
+    );
+
+    const updated = await client().pbxNumbers.update(PBX_NUMBER_ID, { callerIdPrefix: null });
+
+    expect(JSON.parse(calls.last.body).data.attributes).toEqual({ callerIdPrefix: null });
+    expect(updated.destination).toBeNull();
+    expect(updated.destinationChange).toBeNull();
+  });
+
   it("refuses an empty id before anything is sent", async () => {
+    await expect(client().pbxNumbers.update("", { callerIdPrefix: null })).rejects.toThrow(/PBX number id is required/);
     await expect(client().pbxNumbers.create({ phoneNumberId: "" })).rejects.toThrow(/phone number id is required/);
     await expect(client().pbxNumbers.get("")).rejects.toThrow(/PBX number id is required/);
   });

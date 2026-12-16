@@ -2920,9 +2920,90 @@ export interface PbxNumber {
   readonly phoneNumberId: string | null;
   /** `null` for now: the API does not send this relationship's id yet. Read it from `raw` when it does. */
   readonly customerId: string | null;
+  /**
+   * Where the phone system sends a call to the number now, read from the
+   * API's copy of the phone system. `null` while the number is not `active`,
+   * while that copy does not hold the number yet, and when it cannot be read.
+   */
+  readonly destination: PbxNumberDestination | null;
+  /** Text the phones show before the caller's name; `null` when there is none. */
+  readonly callerIdPrefix: string | null;
+  /** The phone system does not ring the destination before this date (`YYYY-MM-DD`). */
+  readonly startDate: string | null;
+  /** The phone system does not ring the destination after this date (`YYYY-MM-DD`). */
+  readonly endDate: string | null;
+  /**
+   * Your last `update()` until the copy of the phone system shows it: its
+   * `status` is `submitted`, `stalled` or `diverged`. `null` when the copy
+   * shows your request, or there was none.
+   */
+  readonly destinationChange: PbxNumberDestinationChange | null;
   readonly createdAt: Date | null;
   readonly updatedAt: Date | null;
   readonly raw: RawJson;
+}
+
+/**
+ * Where the phone system sends a call to a number. `type` selects the member
+ * that names the target: `user` for `user`, `ai_agent`, `auto_attendant` and
+ * `voicemail`; `queue` (and `announcement`) for `call_queue`; `bridge` for
+ * `conference`; `number` for `forward`. `time_of_day` and `custom` are rules
+ * of the phone system that this API reads but does not set.
+ */
+export interface PbxNumberDestination {
+  readonly type: string | null;
+  readonly user: string | null;
+  readonly queue: string | null;
+  readonly announcement: string | null;
+  readonly bridge: string | null;
+  /** For `forward`: E.164. */
+  readonly number: string | null;
+  /** The name of the user, queue, attendant, agent or bridge; `null` without `pbx-users:read`. */
+  readonly name: string | null;
+  /** `false` when the phone system no longer has the target: calls do not connect until a destination is set. */
+  readonly exists: boolean | null;
+  readonly raw: RawJson;
+}
+
+/** Your open `pbxNumbers.update()`, until the copy of the phone system shows it. */
+export interface PbxNumberDestinationChange {
+  /** `submitted`, `stalled` or `diverged`. */
+  readonly status: string | null;
+  readonly submittedAt: Date | null;
+  /** The destination you sent, as you sent it; `null` when you sent none. */
+  readonly destination: RawJson | null;
+  readonly callerIdPrefix: string | null;
+  readonly raw: RawJson;
+}
+
+function pbxNumberDestinationFrom(value: RawJson | null): PbxNumberDestination | null {
+  if (value === null) {
+    return null;
+  }
+  return Object.freeze({
+    type: text(value, "type"),
+    user: text(value, "user"),
+    queue: text(value, "queue"),
+    announcement: text(value, "announcement"),
+    bridge: text(value, "bridge"),
+    number: text(value, "number"),
+    name: text(value, "name"),
+    exists: boolean(value, "exists"),
+    raw: value,
+  });
+}
+
+function pbxNumberDestinationChangeFrom(value: RawJson | null): PbxNumberDestinationChange | null {
+  if (value === null) {
+    return null;
+  }
+  return Object.freeze({
+    status: text(value, "status"),
+    submittedAt: instant(value.submittedAt),
+    destination: nested(value, "destination"),
+    callerIdPrefix: text(value, "callerIdPrefix"),
+    raw: value,
+  });
 }
 
 export function pbxNumberFromResource(resource: RawJson): PbxNumber {
@@ -2936,6 +3017,11 @@ export function pbxNumberFromResource(resource: RawJson): PbxNumber {
     stateChangedAt: instant(attributes.stateChangedAt),
     phoneNumberId: relationshipId(resource, "phoneNumber"),
     customerId: relationshipId(resource, "customer"),
+    destination: pbxNumberDestinationFrom(nested(attributes, "destination")),
+    callerIdPrefix: text(attributes, "callerIdPrefix"),
+    startDate: text(attributes, "startDate"),
+    endDate: text(attributes, "endDate"),
+    destinationChange: pbxNumberDestinationChangeFrom(nested(attributes, "destinationChange")),
     createdAt: instant(attributes.createdAt),
     updatedAt: instant(attributes.updatedAt),
     raw: resource,
@@ -3346,4 +3432,215 @@ function recordList<T>(source: RawJson, key: string, read: (item: RawJson) => T)
     return null;
   }
   return Object.freeze(value.filter(isRecord).map(read));
+}
+
+// ---------------------------------------------------------------------------
+// Microsoft Teams calling: connections, Teams PBX users, Teams trunks and
+// their users (0.30.0).
+// ---------------------------------------------------------------------------
+
+/**
+ * One customer's Microsoft Teams connection — `teamsConnections`. A customer
+ * has at most one: its `id` is made from the customer.
+ *
+ * `status` walks `setting_up` → `waiting_for_admin` (send the consent link) →
+ * `granting_consent` (the admin signed in; `consentsGranted` counts to 4) →
+ * `setting_up_routing` → `ready`. `failed` means a step stopped, and
+ * `failureReason` says which in one sentence; `removing` means Teams calling
+ * is being turned off. The `link` members are `null` until a consent link was
+ * sent.
+ */
+export interface TeamsConnection {
+  readonly id: string;
+  readonly status: string | null;
+  /** How many of the four Microsoft permissions the admin approved, 0 to 4. */
+  readonly consentsGranted: number | null;
+  /** Where the last consent link went. */
+  readonly adminEmail: string | null;
+  readonly linkSentAt: Date | null;
+  /** When the last consent link stops: 7 days after `linkSentAt`. */
+  readonly linkExpiresAt: Date | null;
+  /** One sentence when `status` is `failed`; `null` otherwise. */
+  readonly failureReason: string | null;
+  readonly customerId: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  /**
+   * `true` when the API said this answer of `sendConsentLink()` replays an
+   * earlier request with the same `Idempotency-Key` (no second email was
+   * sent), `false` for a fresh `sendConsentLink()` answer, and `null` on
+   * every other read.
+   */
+  readonly idempotentReplay: boolean | null;
+  readonly raw: RawJson;
+}
+
+export function teamsConnectionFromResource(
+  resource: RawJson,
+  options: { idempotentReplay?: boolean } = {},
+): TeamsConnection {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    status: text(attributes, "status"),
+    consentsGranted: integer(attributes, "consentsGranted"),
+    adminEmail: text(attributes, "adminEmail"),
+    linkSentAt: instant(attributes.linkSentAt),
+    linkExpiresAt: instant(attributes.linkExpiresAt),
+    failureReason: text(attributes, "failureReason"),
+    customerId: relationshipId(resource, "customer"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    idempotentReplay: options.idempotentReplay ?? null,
+    raw: resource,
+  });
+}
+
+export function teamsConnectionPageFromDocument(document: RawJson): PageParts<TeamsConnection> {
+  return pageOf(document, (resource) => teamsConnectionFromResource(resource));
+}
+
+/**
+ * A Teams user connected to an extension of the customer's phone system —
+ * `teamsPbxUsers`. Teams becomes one more phone on the extension.
+ *
+ * `status` is `setting_up`, `ready` (Teams rings on the extension), `failed`
+ * (support starts it again) or `removing`. `number` is the extension's direct
+ * number, or the main number of the phone system with `numberExtension`
+ * dialled after it (`null` for a direct number).
+ */
+export interface TeamsPbxUser {
+  readonly id: string;
+  /** The Teams user's sign-in name. */
+  readonly teamsUser: string | null;
+  /** The extension of the customer's phone system. */
+  readonly extension: string | null;
+  /** E.164. */
+  readonly number: string | null;
+  readonly numberExtension: string | null;
+  readonly status: string | null;
+  /** When it first became `ready`; `null` before. */
+  readonly readyAt: Date | null;
+  readonly teamsConnectionId: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function teamsPbxUserFromResource(resource: RawJson): TeamsPbxUser {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    teamsUser: text(attributes, "teamsUser"),
+    extension: text(attributes, "extension"),
+    number: text(attributes, "number"),
+    numberExtension: text(attributes, "numberExtension"),
+    status: text(attributes, "status"),
+    readyAt: instant(attributes.readyAt),
+    teamsConnectionId: relationshipId(resource, "teamsConnection"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+export function teamsPbxUserPageFromDocument(document: RawJson): PageParts<TeamsPbxUser> {
+  return pageOf(document, teamsPbxUserFromResource);
+}
+
+/**
+ * A Teams trunk — `teamsTrunks`: it sends a customer's numbers straight to
+ * Microsoft Teams, with no phone system. It is also a SIP trunk
+ * (`sipTrunkId`), read only on `sipTrunks` with `managedBy` `teams`.
+ *
+ * `status` is `setting_up`, `ready` (add its Teams users), `failed` or
+ * `removing`. `emergencyNumber` is the number every 911 and 933 call of the
+ * trunk shows (E.164, one of the customer's numbers with an E911 address), or
+ * `null`: the caller ID of each call.
+ */
+export interface TeamsTrunk {
+  readonly id: string;
+  /** Your name for the trunk. */
+  readonly name: string | null;
+  /** The trunk's hostname, which the API made. */
+  readonly hostname: string | null;
+  readonly emergencyNumber: string | null;
+  readonly status: string | null;
+  readonly teamsConnectionId: string | null;
+  readonly sipTrunkId: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function teamsTrunkFromResource(resource: RawJson): TeamsTrunk {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    name: text(attributes, "name"),
+    hostname: text(attributes, "hostname"),
+    emergencyNumber: text(attributes, "emergencyNumber"),
+    status: text(attributes, "status"),
+    teamsConnectionId: relationshipId(resource, "teamsConnection"),
+    sipTrunkId: relationshipId(resource, "sipTrunk"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+export function teamsTrunkPageFromDocument(document: RawJson): PageParts<TeamsTrunk> {
+  return pageOf(document, teamsTrunkFromResource);
+}
+
+/**
+ * A Teams user or a resource account on a Teams trunk — `teamsTrunkUsers`.
+ * Calls to `defaultNumber` and `forwardedNumbers` go straight to it in Teams.
+ *
+ * `kind` is `person`, `auto_attendant` or `call_queue` (the last two are
+ * your label for a resource account). `status` is `setting_up`, `ready`,
+ * `failed` or `removing`. Its monthly fee runs from `readyAt` until its
+ * removal is done.
+ */
+export interface TeamsTrunkUser {
+  readonly id: string;
+  /** The Teams user's or resource account's sign-in name. */
+  readonly teamsUser: string | null;
+  readonly kind: string | null;
+  /** The number that rings it, E.164. */
+  readonly defaultNumber: string | null;
+  /** More numbers that ring it, E.164. */
+  readonly forwardedNumbers: readonly string[] | null;
+  readonly status: string | null;
+  /** When it first became `ready`; `null` before. */
+  readonly readyAt: Date | null;
+  readonly teamsTrunkId: string | null;
+  readonly createdAt: Date | null;
+  readonly updatedAt: Date | null;
+  readonly raw: RawJson;
+}
+
+export function teamsTrunkUserFromResource(resource: RawJson): TeamsTrunkUser {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    teamsUser: text(attributes, "teamsUser"),
+    kind: text(attributes, "kind"),
+    defaultNumber: text(attributes, "defaultNumber"),
+    forwardedNumbers: textList(attributes, "forwardedNumbers"),
+    status: text(attributes, "status"),
+    readyAt: instant(attributes.readyAt),
+    teamsTrunkId: relationshipId(resource, "teamsTrunk"),
+    createdAt: instant(attributes.createdAt),
+    updatedAt: instant(attributes.updatedAt),
+    raw: resource,
+  });
+}
+
+export function teamsTrunkUserPageFromDocument(document: RawJson): PageParts<TeamsTrunkUser> {
+  return pageOf(document, teamsTrunkUserFromResource);
 }

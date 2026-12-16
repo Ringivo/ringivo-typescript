@@ -68,6 +68,7 @@ import { Regions } from "./regions.js";
 import { SipTrunkAddresses, SipTrunkDestinations, SipTrunks } from "./sipTrunks.js";
 import { Tenants } from "./tenants.js";
 import { type Fetch, send } from "./transport.js";
+import { TeamsConnections, TeamsPbxUsers, TeamsTrunkUsers, TeamsTrunks } from "./teams.js";
 import { VerifiedCallerIds } from "./verifiedCallerIds.js";
 import { VERSION } from "./version.js";
 import { WebhookDeliveries } from "./webhookDeliveries.js";
@@ -323,6 +324,18 @@ export class Ringivo {
   /** Which outbound trunk a call tries, by prefix; and your emergency route. */
   readonly outboundRoutes: OutboundRoutes;
 
+  /** Microsoft Teams calling for one customer: turn it on, send the admin's consent link. */
+  readonly teamsConnections: TeamsConnections;
+
+  /** Teams users connected to extensions of a customer's phone system. */
+  readonly teamsPbxUsers: TeamsPbxUsers;
+
+  /** Trunks that send a customer's numbers straight to Microsoft Teams. */
+  readonly teamsTrunks: TeamsTrunks;
+
+  /** Teams users and resource accounts on a Teams trunk, with their numbers. */
+  readonly teamsTrunkUsers: TeamsTrunkUsers;
+
   constructor(options: RingivoOptions) {
     if (!options.baseUrl) {
       throw new Error("baseUrl is required");
@@ -435,6 +448,10 @@ export class Ringivo {
     this.verifiedCallerIds = new VerifiedCallerIds(this);
     this.byotTrunks = new ByotTrunks(this);
     this.outboundRoutes = new OutboundRoutes(this);
+    this.teamsConnections = new TeamsConnections(this);
+    this.teamsPbxUsers = new TeamsPbxUsers(this);
+    this.teamsTrunks = new TeamsTrunks(this);
+    this.teamsTrunkUsers = new TeamsTrunkUsers(this);
   }
 
   toString(): string {

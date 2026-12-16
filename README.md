@@ -742,13 +742,17 @@ const [number] = (await client.phoneNumbers.list({ e164: "+13025550100" })).data
 await client.phoneNumbers.assign(number.id, customer.id);
 await client.phoneNumbers.route(number.id);
 
-// 7. The phone system learns the number ("Add to PBX"); `pending` until the write lands.
-await client.pbxNumbers.create({ phoneNumberId: number.id });
+// 7. The phone system learns the number ("Add to PBX") and where it rings; `pending` until the write lands.
+await client.pbxNumbers.create({ phoneNumberId: number.id, destination: { type: "user", user: "101" } });
 ```
 
-**After step 7 the phone system knows the number; nobody answers it yet.**
-Point it at a user or an auto attendant in the phone system itself. A failed
-add carries the reason in `stateDetail`; `pbxNumbers.retry()` re-drives it.
+**A number with no destination is not answered.** Name one in step 7, or
+later with `pbxNumbers.update(id, { destination })`: a user, an AI agent, an
+auto attendant, a voicemail box, a call queue, a conference bridge or a
+forward to an outside number. An update answers 202 with your request in
+`destinationChange` until the phone system shows it; it is safe to send again,
+so the client resends it after a 5xx. A failed add carries the reason in
+`stateDetail`; `pbxNumbers.retry()` re-drives it.
 
 **The service address is checked**, as one postal address, and the customer
 keeps the corrected spelling: read `addressLines` off the answer. An address
@@ -1070,6 +1074,56 @@ await client.outboundRoutes.setEmergencyRoute({ entries: [trunk.id], callerForma
 
 Trunks and routes take a credential for your whole account: one issued for a
 customer gets a 403.
+
+## Microsoft Teams calling
+
+A customer's Teams users make and get phone calls on this platform. First
+turn Teams calling on for the customer, and have its Microsoft admin approve
+it; then connect Teams users to extensions of the customer's phone system, or
+send numbers straight to Teams with a Teams trunk.
+
+```ts
+const connection = await client.teamsConnections.create({ customer: customer.id });
+// read it until status is "waiting_for_admin"
+await client.teamsConnections.sendConsentLink(connection.id, { adminEmail: "it@clinic.example" });
+// the admin approves four permissions; read it until status is "ready"
+
+// Teams rings with the desk phone on extension 102:
+await client.teamsPbxUsers.create({ teamsConnection: connection.id, teamsUser: "dana@clinic.example", extension: "102" });
+
+// Or a number straight to a Teams auto attendant, with no phone system:
+const trunk = await client.teamsTrunks.create({ teamsConnection: connection.id, name: "Main", emergencyNumber: null });
+// read it until status is "ready"
+await client.teamsTrunkUsers.create({
+  teamsTrunk: trunk.id,
+  teamsUser: "main-menu@clinic.example",
+  kind: "auto_attendant",
+  defaultNumber: "+14155550100",
+});
+```
+
+**Every write answers 202.** A create answers the resource `setting_up` and a
+delete answers it `removing`: the work runs after the answer. Read it again
+until `status` is `ready`, or until a read is a `NotFoundError` (the removal is
+done). A delete answered 204 was already done and resolves to `null`.
+`failed` means a step stopped; support has the details.
+
+**The creates are sent once**: the API takes no `Idempotency-Key` on them,
+and a second create is a `ConflictError` (`teams_connection_exists`,
+`teams_pbx_user_exists`, `teams_trunk_user_exists`). `sendConsentLink()` sends
+an `Idempotency-Key` (yours, or a fresh UUID), the same on every retry, so the
+admin gets no second email; `idempotentReplay` is `true` on a replayed answer.
+The deletes, `teamsTrunks.update()` and the reads are resent like any read.
+
+**A Teams trunk** sends numbers straight to Teams: to a person, an auto
+attendant or a call queue. It is also a SIP trunk, read only on `sipTrunks`.
+`emergencyNumber` is the number every 911 and 933 call of the trunk shows (one
+of the customer's numbers with an E911 address), or `null` for the caller ID
+of each call; `teamsTrunks.update()` changes it and nothing else. Each Teams
+trunk user costs a monthly fee from `readyAt` until its removal is done.
+
+Use a credential of your own account with `teams:read` and `teams:write`: a
+credential issued for one customer gets a `PermissionDeniedError`.
 
 ## Call records, subscribers, devices and click-to-dial
 
@@ -1983,7 +2037,8 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.phoneNumbers.assign(phoneNumberId, customerId)` / `unassign(phoneNumberId)` | `numbers:assign` | Give a number to a customer, or take it back. |
 | `client.phoneNumbers.route(phoneNumberId, target?)` / `unroute(phoneNumberId)` | `numbers:route` | Point a number at its customer's phone system (the default), a fax account or a SIP trunk, or stop it. |
 | `client.pbxNumbers.list({ phoneNumber?, state?, ids?, sort?, after?, before?, pageSize? })` / `get(id)` | `numbers:read` | Numbers inside your customers' phone systems. |
-| `client.pbxNumbers.create({ phoneNumberId })` / `delete(id)` / `retry(id)` | `numbers:route` | Add a routed number to its customer's phone system ("Add to PBX"; sent once), remove it, re-drive a `failed` add. |
+| `client.pbxNumbers.create({ phoneNumberId, destination?, callerIdPrefix? })` / `delete(id)` / `retry(id)` | `numbers:route` | Add a routed number to its customer's phone system ("Add to PBX"; sent once), remove it, re-drive a `failed` add. |
+| `client.pbxNumbers.update(id, { destination?, callerIdPrefix? })` | `numbers:route` | Set where the number rings in the phone system. Answers 202 with your request in `destinationChange`; safe to send again. |
 | `client.pbx.callRecords.list({ customer?, startedAfter?, startedBefore?, direction?, fields?, subscriber?, callId?, includeHidden?, after?, before?, pageSize? })` | `pbx-call-records:read` | A `PagePromise`: one `CallRecordPage` (`data`, `nextCursor`), or every item with `for await`. The date range picks which months are read. `fields` asks for the extended tier (it narrows). `callId` finds the records that carry one call id: what a click-to-dial became, a leg's SIP Call-ID, or a recording webhook's `callId`. |
 | `client.pbx.callRecords.get(callRecordId)` | `pbx-call-records:read` | One `CallRecord`. Serves a hidden record, which the list leaves out. |
 | `client.pbx.callRecords.recordings(callRecordId)` | `pbx-call-records:read` | Every capture of that call, as a plain `readonly Recording[]` — NOT paginated: this is the captures of one call, not a walk over a table. Each `Recording.contentUrl` is a freshly minted, short-lived link. |
@@ -2035,6 +2090,14 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.outboundRoutes.replace(routes)` | `outbound-routes:write` | Replace every prefix route in one PUT. The counts, as an `OutboundRouteReplaceResult`. |
 | `client.outboundRoutes.check(number)` | `outbound-routes:read` | The route a call to the number takes now, as an `OutboundRouteCheck`. Changes nothing. |
 | `client.outboundRoutes.getEmergencyRoute()` / `setEmergencyRoute({ entries, callerFormat })` / `deleteEmergencyRoute()` | `outbound-routes:read` / `:write` | Where your 911 and 933 calls go; `null` when you have no emergency route. |
+| `client.teamsConnections.list({ customer?, status?, … })` / `get(id)` | `teams:read` | Teams calling of your customers, with its `status`. |
+| `client.teamsConnections.create({ customer })` / `delete(id)` / `sendConsentLink(id, { adminEmail, idempotencyKey? })` | `teams:write` | Turn Teams calling on (202, sent once) or off (202); email the Microsoft admin the consent link (sends an `Idempotency-Key`). |
+| `client.teamsPbxUsers.list({ customer?, teamsConnection?, status?, … })` / `get(id)` | `teams:read` | Teams users connected to extensions. |
+| `client.teamsPbxUsers.create({ teamsConnection, teamsUser, extension })` / `delete(id)` | `teams:write` | Connect a Teams user to an extension (202, sent once); remove it (202, or `null` on 204). |
+| `client.teamsTrunks.list({ teamsConnection?, … })` / `get(id)` | `teams:read` | Trunks that send numbers straight to Teams. |
+| `client.teamsTrunks.create({ teamsConnection, name, emergencyNumber? })` / `update(id, { emergencyNumber })` / `delete(id)` | `teams:write` | Add a Teams trunk (202, sent once), set its emergency caller ID, remove it and its users (202, or `null` on 204). |
+| `client.teamsTrunkUsers.list({ customer?, teamsTrunk?, … })` / `get(id)` | `teams:read` | Teams users and resource accounts on Teams trunks, with their numbers. |
+| `client.teamsTrunkUsers.create({ teamsTrunk, teamsUser, kind, defaultNumber, forwardedNumbers? })` / `delete(id)` | `teams:write` | Add one to a trunk with its numbers (202, sent once; a monthly fee from `readyAt`); remove it (202, or `null` on 204). |
 | `client.request(request, { timeoutMs? })` | — | The escape hatch for an endpoint the API adds before this package names it. Every operation the API description documents for a client credential has a method above, as of the description vendored in this release (`tests/coverage.test.ts` checks it); operations that take only a person's token are left out. |
 | `verifyWebhook(payload, header, secret, { toleranceSeconds?, now? })` | — | Throws unless the body is genuine and fresh. |
 | `parseMessageEvent(payload)` | — | A decoded `message.*` body as its own `MessageEvent` variant, told apart by `type`. Never throws. |

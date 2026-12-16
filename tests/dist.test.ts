@@ -68,6 +68,10 @@ interface Surface {
     verifiedCallerIds: object;
     byotTrunks: object;
     outboundRoutes: object;
+    teamsConnections: object;
+    teamsPbxUsers: object;
+    teamsTrunks: object;
+    teamsTrunkUsers: object;
     request: unknown;
   };
   VERSION: string;
@@ -381,6 +385,27 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       "setEmergencyRoute",
       "update",
     ]);
+  });
+
+  it("exposes the Teams calling surfaces", async () => {
+    const { Ringivo } = await load(kind);
+
+    const client = new Ringivo({
+      baseUrl: "https://api.yourprovider.example",
+      clientId: "id",
+      clientSecret: "secret",
+      tenant: TENANT_ID,
+      scopes: ["teams:read"],
+    });
+
+    const surface = (namespace: object): string[] =>
+      Object.getOwnPropertyNames(Object.getPrototypeOf(namespace))
+        .filter((name) => name !== "constructor")
+        .sort();
+    expect(surface(client.teamsConnections)).toEqual(["create", "delete", "get", "list", "sendConsentLink"]);
+    expect(surface(client.teamsPbxUsers)).toEqual(["create", "delete", "get", "list"]);
+    expect(surface(client.teamsTrunks)).toEqual(["create", "delete", "get", "list", "update"]);
+    expect(surface(client.teamsTrunkUsers)).toEqual(["create", "delete", "get", "list"]);
   });
 
   it("exposes the whole messaging surface", async () => {

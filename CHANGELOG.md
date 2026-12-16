@@ -2,6 +2,29 @@
 
 ## Unreleased — Added
 
+- **Microsoft Teams calling: `client.teamsConnections`, `client.teamsPbxUsers`,
+  `client.teamsTrunks` and `client.teamsTrunkUsers`.** Turn Teams calling on
+  for a customer (`teamsConnections.create()`), email its Microsoft admin the
+  consent link (`sendConsentLink()`, which sends an `Idempotency-Key`, the same
+  on every retry), connect Teams users to extensions of the phone system
+  (`teamsPbxUsers`), or send numbers straight to Teams with a Teams trunk
+  (`teamsTrunks`, `teamsTrunkUsers`; `teamsTrunks.update()` sets the emergency
+  caller ID). Every write answers 202 with the resource `setting_up` or
+  `removing`; a delete answered 204 resolves to `null`. The creates are sent
+  once. Needs `teams:read` / `teams:write`, on a credential of your own
+  account. New types `TeamsConnection`, `TeamsPbxUser`, `TeamsTrunk`,
+  `TeamsTrunkUser`, their options, `TeamsConnectionStatus` and
+  `TeamsWorkStatus`.
+- **Where a PBX number rings: `pbxNumbers.update(id, { destination?,
+  callerIdPrefix? })`,** and the same two members on `pbxNumbers.create()`. A
+  number with no destination is not answered. The update answers 202 with
+  your request in `PbxNumber.destinationChange` until the phone system shows
+  it, and is resent after a 5xx (the API calls it safe to repeat).
+  `PbxNumber` now reads `destination`, `callerIdPrefix`, `startDate`,
+  `endDate` and `destinationChange`. New types `PbxNumberDestination`,
+  `PbxNumberDestinationChange`, `PbxNumberDestinationInput` and
+  `UpdatePbxNumberOptions`.
+
 - **A call and its voicemail point at each other.** `CallRecord.voicemailKey`
   is the `key` of the voicemail the call left (`null` when it left none, or
   the API does not send it). `Voicemail.callRecordId` is the id of the call
@@ -89,8 +112,8 @@
   `OutboundRouteCheck`, `OutboundRouteCheckEntry`,
   `OutboundRouteReplaceResult` and `EmergencyRoute`, each with `raw`, and the
   option types of each new method.
-- The vendored API description is the current one. Besides the operations
-  above, it adds the region preferences `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
+- The vendored API description is upstream revision 9651bc2. Besides the
+  operations above, it adds the region preferences `cae1` and `cae2` (`RegionPreference` is an open type, so you can pass
   them now), `serviceStreet2` on a port order, and `staticHeaders` on a SIP
   trunk; the last two are readable on `raw` and are not yet named by this
   package. It also adds error codes and changes some descriptions. Every

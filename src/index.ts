@@ -222,6 +222,12 @@ export type {
   WebhookTestDeliveryPage,
   HostedMessagingOrder,
   PbxNumber,
+  PbxNumberDestination,
+  PbxNumberDestinationChange,
+  TeamsConnection,
+  TeamsPbxUser,
+  TeamsTrunk,
+  TeamsTrunkUser,
   MessagingEnablement,
   PortOrder,
   SipTrunk,
@@ -240,7 +246,12 @@ export type {
 export { Page, PagePromise } from "./pagination.js";
 export { CallRecords, Pbx, PbxDevices, PbxSubscribers, PbxVoicemails } from "./pbx.js";
 export { PbxNumbers } from "./pbxNumbers.js";
-export type { CreatePbxNumberOptions, ListPbxNumbersOptions } from "./pbxNumbers.js";
+export type {
+  CreatePbxNumberOptions,
+  ListPbxNumbersOptions,
+  PbxNumberDestinationInput,
+  UpdatePbxNumberOptions,
+} from "./pbxNumbers.js";
 export { OutboundRoutes } from "./outboundRoutes.js";
 export type {
   CreateOutboundRouteOptions,
@@ -279,6 +290,26 @@ export type {
   SipTrunkSettings,
   UpdateSipTrunkAddressOptions,
 } from "./sipTrunks.js";
+export {
+  TeamsConnections,
+  TeamsPbxUsers,
+  TeamsTrunkUsers,
+  TeamsTrunks,
+} from "./teams.js";
+export type {
+  CreateTeamsConnectionOptions,
+  CreateTeamsPbxUserOptions,
+  CreateTeamsTrunkOptions,
+  CreateTeamsTrunkUserOptions,
+  ListTeamsConnectionsOptions,
+  ListTeamsPbxUsersOptions,
+  ListTeamsTrunkUsersOptions,
+  ListTeamsTrunksOptions,
+  SendTeamsConsentLinkOptions,
+  TeamsConnectionStatus,
+  TeamsWorkStatus,
+  UpdateTeamsTrunkOptions,
+} from "./teams.js";
 export { Tenants } from "./tenants.js";
 export type { UpdateTenantOptions } from "./tenants.js";
 export { ZtpDevices } from "./ztpDevices.js";
