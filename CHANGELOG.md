@@ -5,11 +5,19 @@
 - **A call and its voicemail point at each other.** `CallRecord.voicemailKey`
   is the `key` of the voicemail the call left (`null` when it left none, or
   the API does not send it). `Voicemail.callRecordId` is the id of the call
-  record of the call that left the message (`null` when we hold none). Also
-  the `Voicemail.segments` comment no longer says the transcript is one turn.
+  record of the call that left the message (`null` when we hold none).
+- **A voicemail's transcript: `pbx.voicemails.transcript(subscriberId, key)`.**
+  Reads our own transcript of one voicemail as a `VoicemailTranscript`:
+  `text` (plain text, no speaker labels, an empty string when nobody spoke),
+  `language` (a BCP 47 tag) and `createdAt`. There is one only when the
+  voicemail's `transcriptStatus` is `available` (the values are `available`
+  and `none`); otherwise it throws a `NotFoundError` with `code`
+  `voicemail_transcript_not_found`. The words are never on the `Voicemail`
+  itself, and the phone system's own transcript is never served. Needs
+  `pbx-voicemails:read`. New type `VoicemailTranscript`.
 - **Save and delete a voicemail.** `pbx.voicemails.save(subscriberId, key)`
   saves a `new` message or restores a `deleted` one, and resolves to the
-  `Voicemail` as the mailbox shows it after the move (no link, no turns).
+  `Voicemail` as the mailbox shows it after the move (no link).
   `pbx.voicemails.delete(subscriberId, key)` moves it to the trash; the phone
   system removes it one or two nights later. Both are safe to send again, so
   the client resends them like a read, also after the 503
@@ -20,15 +28,15 @@
   paged, with `truncated` `true` when a state held more than 200 messages.
   `state` is one word, a comma list or an array (`new`, `saved`, `deleted`).
   `get(subscriberId, key)` reads one `Voicemail` with `contentUrl` (a signed
-  link for five minutes) and `segments` (the transcript turns).
+  link for five minutes).
   `download(voicemail)` returns the `audio/wav` bytes, fetched with no
   `Authorization` header; a voicemail with no link (a `list()` item) is
   refused before anything is sent. The API keeps no copy, so a read can be
   refused with a 503 `voicemail_source_unavailable` and a `Retry-After`; the
   client sends a read again by itself. Needs `pbx-voicemails:read`. New
   types `Voicemail`, `VoicemailList` and `ListVoicemailsOptions`, and the
-  class `PbxVoicemails`. The vendored API description now carries the three
-  voicemail operations.
+  class `PbxVoicemails`. The vendored API description (revision 9651bc2) now
+  carries the voicemail operations.
 - **Verified caller IDs: `client.verifiedCallerIds`.** A number one of your
   customers does not hold here, proved by a code, so it may show as the
   customer's caller ID. `create({ customer, e164, label?,

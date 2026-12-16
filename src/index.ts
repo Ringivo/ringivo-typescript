@@ -213,6 +213,7 @@ export type {
   UnknownMessageEvent,
   Voicemail,
   VoicemailList,
+  VoicemailTranscript,
   WebhookDelivery,
   WebhookDeliveryPage,
   WebhookEndpoint,

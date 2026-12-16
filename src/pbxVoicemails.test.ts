@@ -1,19 +1,21 @@
 /**
  * A subscriber's voicemail, asserted on the WIRE.
  *
- * Three calls, and what is worth asserting differs between them:
+ * Four calls, and what is worth asserting differs between them:
  *
  * - `list()` builds one query member, `filter[state]`, from a word, a comma
  *   list or an array, and leaves it off for "all three". It also reads
  *   `meta.truncated`, the one sign that the mailbox held more than one read
  *   returns.
- * - `get()` reads the three members the list never carries: `contentType`,
- *   `contentUrl` and `segments`.
+ * - `get()` reads the two members the list never carries: `contentType` and
+ *   `contentUrl`.
+ * - `transcript()` reads our transcript from its own sub-resource,
+ *   `.../voicemails/{key}/transcript`: plain text, no turns.
  * - `download()` follows the link WITHOUT the bearer token. The link is on
  *   the same API host the token goes to, which is why that is asserted.
  *
- * The wire shapes are the examples of `listVoicemails` and `getVoicemail` in
- * the vendored spec.
+ * The wire shapes are the examples of `listVoicemails`, `getVoicemail` and
+ * `getVoicemailTranscript` in the vendored spec.
  */
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -35,6 +37,7 @@ const SUBSCRIBER_ID = "6f98cc5d-5248-5100-9967-8606e2993077";
 const KEY = "vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76";
 const VOICEMAILS_URL = `${BASE_URL}/v1/pbx/subscribers/${SUBSCRIBER_ID}/voicemails`;
 const VOICEMAIL_URL = `${VOICEMAILS_URL}/${KEY}`;
+const TRANSCRIPT_URL = `${VOICEMAIL_URL}/transcript`;
 const CONTENT_PATH = `${VOICEMAIL_URL}/content`;
 const CONTENT_URL = `${CONTENT_PATH}?domain=acme.example&expires=1796942339&user=101&signature=c2lnbmVk`;
 const TEXT = "Hi, it is Ada. Please call me back about the appointment.";
@@ -86,9 +89,20 @@ function read(attributes: Record<string, unknown> = {}): Record<string, unknown>
     data: listItem({
       contentType: "audio/wav",
       contentUrl: CONTENT_URL,
-      segments: [{ speaker: "Speaker 1", channel: 0, start: 0, end: 44, text: TEXT }],
       ...attributes,
     }),
+  };
+}
+
+function transcriptDocument(attributes: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    data: {
+      type: "voicemail-transcripts",
+      id: `${SUBSCRIBER_ID}:${KEY}`,
+      attributes: { text: TEXT, language: "en-US", createdAt: "2026-12-09T15:31:02Z", ...attributes },
+      relationships: { voicemail: { data: { type: "voicemails", id: `${SUBSCRIBER_ID}:${KEY}` } } },
+      links: { self: TRANSCRIPT_URL },
+    },
   };
 }
 
@@ -121,7 +135,7 @@ describe("voicemails.list", () => {
     expect(calls.last.request.headers.get("authorization")).toBe("Bearer tok");
   });
 
-  it("reads every item in the server's order, with no link and no turns", async () => {
+  it("reads every item in the server's order, with no link", async () => {
     const older = listItem({ key: "vm-older", state: "saved", recordedAt: "2026-12-01T09:00:00Z" });
     server.use(http.get(VOICEMAILS_URL, () => HttpResponse.json({ data: [listItem(), older] })));
 
@@ -144,7 +158,6 @@ describe("voicemails.list", () => {
     // The list serves none of the three: null means "not served here".
     expect(first?.contentType).toBeNull();
     expect(first?.contentUrl).toBeNull();
-    expect(first?.segments).toBeNull();
     expect(Object.isFrozen(first)).toBe(true);
     expect(Object.isFrozen(mailbox.data)).toBe(true);
   });
@@ -197,7 +210,7 @@ describe("voicemails.list", () => {
 });
 
 describe("voicemails.get", () => {
-  it("reads the link, the media type and the turns", async () => {
+  it("reads the link and the media type", async () => {
     const calls = new Calls();
     server.use(
       http.get(VOICEMAIL_URL, async ({ request }) => {
@@ -213,17 +226,7 @@ describe("voicemails.get", () => {
     expect(voicemail.subscriberId).toBe(SUBSCRIBER_ID);
     expect(voicemail.contentType).toBe("audio/wav");
     expect(voicemail.contentUrl).toBe(CONTENT_URL);
-    expect(voicemail.segments).toHaveLength(1);
-    expect(voicemail.segments?.[0]).toMatchObject({ speaker: "Speaker 1", channel: 0, start: 0, end: 44, text: TEXT });
-  });
-
-  it("reads a voicemail with no transcript as an empty array of turns", async () => {
-    server.use(http.get(VOICEMAIL_URL, () => HttpResponse.json(read({ transcriptStatus: "failed", segments: [] }))));
-
-    const voicemail = await client().pbx.voicemails.get(SUBSCRIBER_ID, KEY);
-
-    expect(voicemail.transcriptStatus).toBe("failed");
-    expect(voicemail.segments).toEqual([]);
+    expect(voicemail.transcriptStatus).toBe("available");
   });
 
   it("reads the call record that left the message, and null when the API names none", async () => {
@@ -317,6 +320,61 @@ describe("voicemails.get", () => {
   });
 });
 
+describe("voicemails.transcript", () => {
+  it("reads the plain text from the voicemail's own transcript sub-resource", async () => {
+    const calls = new Calls();
+    server.use(
+      http.get(TRANSCRIPT_URL, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json(transcriptDocument());
+      }),
+    );
+
+    const transcript = await client().pbx.voicemails.transcript(SUBSCRIBER_ID, KEY);
+
+    expect(calls.last.request.headers.get("authorization")).toBe("Bearer tok");
+    expect(transcript.id).toBe(`${SUBSCRIBER_ID}:${KEY}`);
+    expect(transcript.voicemailId).toBe(`${SUBSCRIBER_ID}:${KEY}`);
+    expect(transcript.text).toBe(TEXT);
+    expect(transcript.language).toBe("en-US");
+    expect(transcript.createdAt?.toISOString()).toBe("2026-12-09T15:31:02.000Z");
+  });
+
+  it("reads a message with no speech as an empty text, not null", async () => {
+    server.use(http.get(TRANSCRIPT_URL, () => HttpResponse.json(transcriptDocument({ text: "" }))));
+
+    const transcript = await client().pbx.voicemails.transcript(SUBSCRIBER_ID, KEY);
+
+    expect(transcript.text).toBe("");
+  });
+
+  it("throws a voicemail we did not transcribe as a 404 voicemail_transcript_not_found", async () => {
+    server.use(http.get(TRANSCRIPT_URL, () => refusal(404, "voicemail_transcript_not_found")));
+
+    const error = await client().pbx.voicemails.transcript(SUBSCRIBER_ID, KEY).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect((error as NotFoundError).code).toBe("voicemail_transcript_not_found");
+    expect(isRetryable(error)).toBe(false);
+  });
+
+  it("keeps a key inside its own path segment", async () => {
+    const calls = new Calls();
+    server.use(
+      http.get(`${VOICEMAILS_URL}/:key/transcript`, async ({ request }) => {
+        await calls.record(request);
+        return refusal(404, "voicemail_not_found");
+      }),
+    );
+
+    await client().pbx.voicemails.transcript(SUBSCRIBER_ID, "../../devices").catch(() => undefined);
+
+    expect(calls.last.url.pathname).toBe(
+      `/v1/pbx/subscribers/${SUBSCRIBER_ID}/voicemails/..%2F..%2Fdevices/transcript`,
+    );
+  });
+});
+
 describe("voicemails.download", () => {
   it("follows the voicemail's signed link with no bearer token, exactly as minted", async () => {
     const downloads = new Calls();
@@ -389,7 +447,6 @@ describe("voicemails.save", () => {
     expect(voicemail.key).toBe(KEY);
     expect(voicemail.state).toBe("saved");
     expect(voicemail.contentUrl).toBeNull();
-    expect(voicemail.segments).toBeNull();
   });
 
   it("is sent again after a 503, as the API asks, and answers the saved voicemail", async () => {

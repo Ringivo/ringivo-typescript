@@ -77,6 +77,7 @@ import {
   type Transcript,
   type Voicemail,
   type VoicemailList,
+  type VoicemailTranscript,
   callRecordFromResource,
   callRecordPageFromDocument,
   isRecord,
@@ -90,6 +91,7 @@ import {
   transcriptsFromDocument,
   voicemailFromResource,
   voicemailListFromDocument,
+  voicemailTranscriptFromResource,
 } from "./models.js";
 import { downloadUnauthenticated } from "./download.js";
 import { pathSegment } from "./pathSegment.js";
@@ -920,7 +922,8 @@ export class PbxVoicemails {
   }
 
   /**
-   * Read one voicemail, with its audio link and its transcript.
+   * Read one voicemail, with its audio link. The words are not on it: when
+   * `transcriptStatus` is `available`, read them with `transcript()`.
    *
    * `key` is the `key` of a `list()` item: the file name without `.wav`. The
    * answer carries `contentUrl` (a new five-minute link on every read;
@@ -943,6 +946,33 @@ export class PbxVoicemails {
   }
 
   /**
+   * Read our transcript of one voicemail, as plain text.
+   *
+   * `text` is the words of the message, with no speaker labels, and an empty
+   * string when nobody spoke. It is never the phone system's own transcript.
+   * Every read writes an audit entry that names your credential.
+   *
+   * **There is one only when `transcriptStatus` is `available`.** For a
+   * message we did not transcribe (`none`) the API answers 404 with
+   * `code === "voicemail_transcript_not_found"`. A new message can be
+   * transcribed about a minute after it was left; the
+   * `pbx.voicemail_transcript.created` webhook says when. A 404
+   * `voicemail_not_found` means the mailbox holds no voicemail with that key
+   * now (the transcript goes with the message), `not_found` that no
+   * subscriber of yours has that id.
+   *
+   * Needs `pbx-voicemails:read`.
+   */
+  async transcript(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<VoicemailTranscript> {
+    const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}/transcript"].GET({
+      ...callOptions(this.client, requestOptions),
+      params: { path: voicemailPath(subscriberId, key) },
+    });
+
+    return voicemailTranscriptFromResource(dataObject(data));
+  }
+
+  /**
    * Save one voicemail, or restore a deleted one.
    *
    * Moves the message to the saved folder, as the phone's own save does: a
@@ -951,8 +981,8 @@ export class PbxVoicemails {
    *
    * **The answer is what the mailbox shows after the change.** The API moves
    * the message, reads the mailbox again, and answers the voicemail in the
-   * shape of a `list()` item: `contentUrl` and `segments` are null (read it
-   * with `get()` for those). **Safe to send again**: a message that is
+   * shape of a `list()` item: `contentUrl` is null (read it with `get()` for
+   * a link). **Safe to send again**: a message that is
    * already saved answers at once and changes nothing, so this POST is resent
    * like a read (ADR-0001 decision 1) after no answer, a 429 or a 5xx — among
    * them the 503 `voicemail_source_unavailable` the API answers when the
@@ -1034,7 +1064,7 @@ export class Pbx {
   /** The SIP registrations their phones have made. */
   readonly devices: PbxDevices;
 
-  /** One subscriber's mailbox: list, read, save, delete, and download the audio. */
+  /** One subscriber's mailbox: list, read, read the transcript, save, delete, and download the audio. */
   readonly voicemails: PbxVoicemails;
 
   constructor(client: Ringivo) {

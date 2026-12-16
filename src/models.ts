@@ -1174,9 +1174,8 @@ export interface TranscriptSegment {
 /**
  * One voicemail in one subscriber's mailbox, from `pbx.voicemails`.
  *
- * `list()` answers these without a link and without words: `contentType`,
- * `contentUrl` and `segments` are null there, which means "not served
- * here". `get()` serves all three.
+ * `list()` answers these without a link: `contentType` and `contentUrl` are
+ * null there, which means "not served here". `get()` serves both.
  *
  * `key` is the voicemail's file name without `.wav` (`vm-<call id>`), and it
  * is what `get(subscriberId, key)` takes. It does not change when the message
@@ -1221,19 +1220,39 @@ export interface Voicemail {
    */
   readonly callRecordId: string | null;
   /**
-   * `available`, `failed` or `none`. A `none` can become `available` about a
-   * minute after the message was left.
+   * `available` or `none`. `available`: we transcribed the message; read its
+   * words with `pbx.voicemails.transcript(subscriberId, key)`. `none`: we did
+   * not (an older message, transcription off, or not transcribed yet); it
+   * can become `available` about a minute after the message was left. The
+   * words are never on the voicemail itself, and the phone system's own
+   * transcript is never served.
    */
   readonly transcriptStatus: string | null;
   /** The media type `contentUrl` serves, `audio/wav`. `get()` only. */
   readonly contentType: string | null;
   readonly contentUrl: string | null;
-  /**
-   * The transcript turns, `get()` only: speaker turns, each with its speaker
-   * and channel. An empty array unless `transcriptStatus` is `available`.
-   * Null on a `list()` item.
-   */
-  readonly segments: readonly TranscriptSegment[] | null;
+  readonly raw: RawJson;
+}
+
+/**
+ * Our transcript of one voicemail, from `pbx.voicemails.transcript()`.
+ *
+ * `text` is the words of the message as plain text, with no speaker labels:
+ * a voicemail is one speaker. It is an empty string when nobody spoke in the
+ * message. `language` is the language it was transcribed in, as a BCP 47 tag
+ * (`en-US`). `createdAt` is when we made it.
+ *
+ * `id` is the voicemail's own id, `<subscriber id>:<key>` (a voicemail has at
+ * most one transcript): treat it as opaque. `voicemailId` is the same id,
+ * read off the resource's relationship. It is never the phone system's own
+ * transcript.
+ */
+export interface VoicemailTranscript {
+  readonly id: string;
+  readonly voicemailId: string | null;
+  readonly text: string | null;
+  readonly language: string | null;
+  readonly createdAt: Date | null;
   readonly raw: RawJson;
 }
 
@@ -1584,7 +1603,20 @@ export function voicemailFromResource(resource: RawJson): Voicemail {
     transcriptStatus: text(attributes, "transcriptStatus"),
     contentType: text(attributes, "contentType"),
     contentUrl: text(attributes, "contentUrl"),
-    segments: segmentsFrom(attributes),
+    raw: resource,
+  });
+}
+
+/** Build from one `voicemail-transcripts` resource object. camelCase keys. */
+export function voicemailTranscriptFromResource(resource: RawJson): VoicemailTranscript {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    voicemailId: relationshipId(resource, "voicemail"),
+    text: text(attributes, "text"),
+    language: text(attributes, "language"),
+    createdAt: instant(attributes["createdAt"]),
     raw: resource,
   });
 }

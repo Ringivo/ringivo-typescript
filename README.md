@@ -1306,8 +1306,8 @@ for (const voicemail of mailbox.data) {
 }
 
 const voicemail = await client.pbx.voicemails.get(subscriber.id, mailbox.data[0]!.key!);
-for (const segment of voicemail.segments ?? []) {
-  console.log(segment.speaker, segment.text);
+if (voicemail.transcriptStatus === "available") {
+  console.log((await client.pbx.voicemails.transcript(subscriber.id, voicemail.key!)).text);
 }
 await writeFile(`${voicemail.key}.wav`, await client.pbx.voicemails.download(voicemail));
 ```
@@ -1329,15 +1329,23 @@ API answers **503** with `code === "voicemail_source_unavailable"` and a
 messages in each state, and `mailbox.truncated` is `true` when a state held
 more. `state` is one word, a comma list or an array: `new`, `saved` and
 `deleted` (in the trash, for one or two nights); left off, all three. A list
-item has no link and no transcript turns: read one with `get()`.
+item has no link: read one with `get()`.
 
 `get()` answers `contentUrl`, a signed link to the `audio/wav` file for five
-minutes, and `segments`, the transcript turns (an empty array unless
-`transcriptStatus` is `available`). Every read makes a new link and an audit
-entry. `download()` follows the link with **no `Authorization` header**, as
-`faxes.media()` does, so your token never travels with it. A 404 with
-`code === "voicemail_not_found"` means the mailbox holds no voicemail with that
-key now.
+minutes. Every read makes a new link and an audit entry. `download()` follows
+the link with **no `Authorization` header**, as `faxes.media()` does, so your
+token never travels with it. A 404 with `code === "voicemail_not_found"` means
+the mailbox holds no voicemail with that key now.
+
+**The transcript.** `transcript()` reads our own transcript of the message as
+a `VoicemailTranscript`: `text` is plain text with no speaker labels (a
+voicemail is one speaker), and an empty string when nobody spoke; `language` is
+a BCP 47 tag (`en-US`); `createdAt` is when we made it. There is one only when
+the voicemail's `transcriptStatus` is `available`; for `none` the call throws a
+`NotFoundError` with `code === "voicemail_transcript_not_found"`. A new message
+can be transcribed about a minute after it was left, and the
+`pbx.voicemail_transcript.created` webhook says when. The phone system's own
+transcript is never served.
 
 #### Saving and deleting a voicemail
 
@@ -1983,9 +1991,10 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.pbx.callRecords.transcripts(callRecordId)` | `pbx-call-records:read` + `pbx-transcripts:read` | One `Transcript` per capture — `status: "not_requested"` or `"pending"` and every other field `null` for one with no words yet. Also NOT paginated. |
 | `client.pbx.callRecords.transcript(callRecordId, recordingId)` | `pbx-call-records:read` + `pbx-transcripts:read` | One `Transcript`, with its `segments`. A 404 `code` says whether it was not requested, is pending, or failed. |
 | `client.pbx.callRecords.requestTranscript(callRecordId, recordingId)` | `pbx-call-records:read` + `pbx-transcripts:write` | Ask for one capture's transcript. Resolves to the `pending` (202) or `ready` (200) `Transcript`. Safe to repeat. |
-| `client.pbx.voicemails.list(subscriberId, { state? })` | `pbx-voicemails:read` | One mailbox as a `VoicemailList`: `data` newest first, NOT paged, and `truncated`. `state` is one word, a comma list or an array (`new`, `saved`, `deleted`). Items have no link and no turns. |
-| `client.pbx.voicemails.get(subscriberId, key)` | `pbx-voicemails:read` | One `Voicemail`, with `contentUrl` (five minutes) and `segments`. A `NotFoundError` with `code` `voicemail_not_found` when the mailbox no longer holds it. |
-| `client.pbx.voicemails.save(subscriberId, key)` | `pbx-voicemails:write` | Save a `new` voicemail, or restore a `deleted` one. Resolves to the `Voicemail` as the mailbox shows it after the move (no link, no turns). Safe to send again; resent like a read. |
+| `client.pbx.voicemails.list(subscriberId, { state? })` | `pbx-voicemails:read` | One mailbox as a `VoicemailList`: `data` newest first, NOT paged, and `truncated`. `state` is one word, a comma list or an array (`new`, `saved`, `deleted`). Items have no link. |
+| `client.pbx.voicemails.get(subscriberId, key)` | `pbx-voicemails:read` | One `Voicemail`, with `contentUrl` (five minutes). A `NotFoundError` with `code` `voicemail_not_found` when the mailbox no longer holds it. |
+| `client.pbx.voicemails.transcript(subscriberId, key)` | `pbx-voicemails:read` | Our `VoicemailTranscript` of one voicemail: plain `text` (empty when nobody spoke), `language`, `createdAt`. A `NotFoundError` with `code` `voicemail_transcript_not_found` when `transcriptStatus` is `none`. |
+| `client.pbx.voicemails.save(subscriberId, key)` | `pbx-voicemails:write` | Save a `new` voicemail, or restore a `deleted` one. Resolves to the `Voicemail` as the mailbox shows it after the move (no link). Safe to send again; resent like a read. |
 | `client.pbx.voicemails.delete(subscriberId, key)` | `pbx-voicemails:write` | Move the voicemail to the trash (`deleted`); `save()` restores it until the phone system removes it one or two nights later. Resolves on the 204. Safe to send again. |
 | `client.pbx.voicemails.download(voicemail)` | — (the link is signed) | The `audio/wav` bytes behind a `get()` answer's `contentUrl`, as a `Uint8Array`, fetched with no `Authorization` header. A voicemail with no link is refused before anything is sent. |
 | `client.pbx.subscribers.list({ customer?, user?, search?, kind?, hasDevices?, after?, before?, pageSize? })` | `pbx-users:read` | A `PagePromise`: one `PbxSubscriberPage` (`data`, `nextCursor`), or every item with `for await`. `user` is the exact extension; `search` is the directory box; `kind` is one word, a comma list or an array; `hasDevices` narrows to subscribers with (or without) a device. |
