@@ -15442,7 +15442,7 @@ export interface operations {
                 "filter[npa]"?: string;
                 /** @description Three-digit exchange. Needs `filter[npa]`. */
                 "filter[nxx]"?: string;
-                /** @description Two-letter state. */
+                /** @description Two-letter US state or Canadian province code (`BC`). */
                 "filter[state]"?: string;
                 /** @description Rate center name, within `filter[state]`. */
                 "filter[rateCenter]"?: string;

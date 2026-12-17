@@ -4088,7 +4088,7 @@ paths:
         - name: filter[state]
           in: query
           required: false
-          description: Two-letter state.
+          description: Two-letter US state or Canadian province code (`BC`).
           schema: { type: string, minLength: 2, maxLength: 2 }
         - name: filter[rateCenter]
           in: query
