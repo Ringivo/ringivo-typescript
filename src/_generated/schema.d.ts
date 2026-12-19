@@ -11223,6 +11223,9 @@ export interface components {
              *     2026-11-12T20:00:00Z had it from the start, and every older call has had it since
              *     2026-11-15T20:00:00Z, on every read and in every new webhook (see the API changelog).
              *
+             *     **An id never changes once the call has it.** How we build the id of a NEW call can change
+             *     (see the API changelog). It stays a UUID version 8, and the calls you stored keep their ids.
+             *
              *     **An id you stored keeps working.** `GET /v1/pbx/call-records/{callRecord}` and its
              *     `/recordings` and `/transcripts` routes accept both ids of a call. The answer carries
              *     the id the call has now, and `meta.requestedId` holds the id you sent when they differ.
