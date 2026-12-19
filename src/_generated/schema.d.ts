@@ -5558,8 +5558,15 @@ export interface webhooks {
          *     reached by a phone-system key rather than through a customer of yours.
          *
          *     A change that was reported stalled and then landed sends `pbx_change.stalled` FIRST and this
-         *     second, for the same `intentId`. A no-op save — one that asked for values the system already
+         *     second, for the same `intentId` — except a change that names no field we can compare, for example a
+         *     new password, which sends nothing after the stall. A no-op save — one that asked for values the system already
          *     held — sends nothing at all.
+         *
+         *     **You may hear about one change more than once. Dedupe on `eventId`.** The id is made from the change
+         *     and the event type, so it is the same in every copy. An event can also come late, after the event of
+         *     a newer change: match each event to its change by `intentId`, and order changes by `submittedAt`.
+         *
+         *     **When you hold both events for one `intentId`, `pbx_change.confirmed` wins**, whatever the times say.
          */
         post: operations["onPbxChangeConfirmed"];
         delete?: never;
@@ -5584,8 +5591,17 @@ export interface webhooks {
          *     which case `pbx_change.confirmed` follows for the same `intentId`. Treat this as "not yet"
          *     rather than "did not work", and do not re-send the change on it.
          *
+         *     **Some changes can never be confirmed after a stall.** A change that names no field we can compare, for
+         *     example a new password, has `pbx_change.stalled` as its last event.
+         *
          *     The window is an operator-tuned number, not a property of your change, so the same change may
          *     stall one day and not the next.
+         *
+         *     **You may hear about one change more than once. Dedupe on `eventId`**, exactly as for
+         *     `pbx_change.confirmed`.
+         *
+         *     **When you hold both events for one `intentId`, `pbx_change.confirmed` wins**, whatever the times say:
+         *     this event can come after it, also with a later `occurredAt`, and the change is then in place.
          *
          *     **Field NAMES only, never the values**, and **scope: `tenant` only** — both exactly as
          *     `pbx_change.confirmed`.
@@ -25479,7 +25495,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-f10c-7e58-8d73-6a1b2c3d4e60",
+                 *       "eventId": "bf2711e5-fd55-5eec-92eb-ada436e1787a",
                  *       "type": "pbx_change.confirmed",
                  *       "occurredAt": "2026-09-16T01:20:44+00:00",
                  *       "data": {
@@ -25519,7 +25535,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-f10c-7e58-8d73-6a1b2c3d4e61",
+                 *       "eventId": "96554897-62a4-5cad-970f-fb3060d7f3d6",
                  *       "type": "pbx_change.stalled",
                  *       "occurredAt": "2026-09-16T01:20:44+00:00",
                  *       "data": {
