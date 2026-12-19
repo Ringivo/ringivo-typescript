@@ -707,8 +707,8 @@ export interface paths {
          *     provisioning a hundred trunks sends only the facts that differ.
          *
          *     `domainLabel` is unique across the whole platform and becomes part of the hostname the phone
-         *     system signs in to. Changing it later MOVES that hostname and ends every current
-         *     registration.
+         *     system signs in to. It is fixed at creation: an update that sends another label is refused
+         *     with a **422**.
          *
          *     **A `static` trunk is refused here with a 409**, because it must name an enabled destination
          *     and destinations are their own resource.
@@ -9672,8 +9672,8 @@ export interface components {
             name?: string;
             /**
              * @description The hostname label the phone system signs in to — `<domainLabel>.trunk.signlar.com`.
-             *     Unique across the whole platform. Changing it MOVES that hostname and ends every current
-             *     registration.
+             *     Unique across the whole platform, and fixed at creation: an update that sends another label
+             *     is refused with a 422.
              */
             domainLabel?: string;
             /**
@@ -9682,8 +9682,9 @@ export interface components {
              */
             primaryRegion?: "use1" | "usw1";
             /**
-             * @description A disabled trunk refuses registration, answers inbound calls 480 and outbound 403. It is
-             *     how you stop calls without deleting anything.
+             * @description A disabled trunk answers inbound calls 480. It answers a registration 401 and an outbound
+             *     call 407, and no password passes that challenge. It is how you stop calls without deleting
+             *     anything.
              */
             enabled?: boolean;
             mode?: components["schemas"]["SipTrunkMode"];
