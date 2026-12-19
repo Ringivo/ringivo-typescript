@@ -4673,6 +4673,12 @@ export interface webhooks {
          *     **It fires on a failed render too, with `renderFailed: true`.** That means the fax is real
          *     and its metadata is complete, and only the document is missing. A call that answered and
          *     turned out not to be a fax is NOT this event.
+         *
+         *     **You may hear about one fax more than once. Dedupe on `eventId`.** The id is made from the
+         *     fax and `renderFailed`, so every copy of the same news carries the same id. A fax that came
+         *     first with `renderFailed: true` and got its document later is new news: it comes again with
+         *     `renderFailed: false` and a different `eventId`. Read the document then. A copy can carry a later
+         *     `occurredAt`: `completedAt` says when the fax arrived.
          */
         post: operations["onFaxReceived"];
         delete?: never;
@@ -4834,6 +4840,9 @@ export interface webhooks {
          *
          *     `occurredAt` is the instant the message was sent — the same value as `data.receivedAt` —
          *     and never the moment we reached you.
+         *
+         *     **You may hear about one message more than once. Dedupe on `eventId`.** The id is made from
+         *     the message, so every copy carries the same id.
          */
         post: operations["onMessageReceived"];
         delete?: never;
@@ -15359,7 +15368,7 @@ export interface operations {
                      *           "type": "webhook-deliveries",
                      *           "id": "0198c4a1-9203-74c5-f6c7-819203142536",
                      *           "attributes": {
-                     *             "eventId": "0198c4a1-a314-75d6-07d8-92031425364a",
+                     *             "eventId": "525e5190-43c2-56ad-8537-2e8f17c32e1b",
                      *             "eventType": "fax.received",
                      *             "payloadSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                      *             "status": "dead",
@@ -15412,7 +15421,7 @@ export interface operations {
                      *         "type": "webhook-deliveries",
                      *         "id": "0198c4a1-9203-74c5-f6c7-819203142536",
                      *         "attributes": {
-                     *           "eventId": "0198c4a1-a314-75d6-07d8-92031425364a",
+                     *           "eventId": "525e5190-43c2-56ad-8537-2e8f17c32e1b",
                      *           "eventType": "fax.received",
                      *           "payloadSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
                      *           "status": "dead",
@@ -24420,7 +24429,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-a314-75d6-07d8-92031425364a",
+                 *       "eventId": "525e5190-43c2-56ad-8537-2e8f17c32e1b",
                  *       "type": "fax.received",
                  *       "occurredAt": "2026-08-16T11:02:31+00:00",
                  *       "data": {
@@ -24828,7 +24837,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-e7b3-7a41-9c62-5f0d8a1b2c3d",
+                 *       "eventId": "6f0b9382-dd95-578e-92e4-7e0160221454",
                  *       "type": "message.received",
                  *       "occurredAt": "2026-08-16T11:14:07+00:00",
                  *       "data": {
