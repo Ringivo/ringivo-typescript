@@ -521,6 +521,10 @@ export interface paths {
          *
          *     Once the fax has finished it cannot be cancelled: that is a 409 whose `meta.reason` is
          *     `terminal`. This refusal carries **no `code` member** — the status is the contract.
+         *
+         *     **After a 5xx, send the same request again.** The cancel may be recorded although its
+         *     `fax.cancelled` event could not be sent. Then the second request answers 409 `terminal`, the fax
+         *     reads `cancelled`, and the event is sent again.
          */
         post: operations["cancelFax"];
         delete?: never;
@@ -4747,7 +4751,11 @@ export interface webhooks {
         };
         get?: never;
         put?: never;
-        /** Every page transferred */
+        /**
+         * Every page transferred
+         * @description **You may hear about one ending more than once. Dedupe on `eventId`.** The id is made from the fax and
+         *     the event type, and `occurredAt` is the end of the fax, so both are the same in every copy. `tags` and `pagesTotal` can be newer in a later copy.
+         */
         post: operations["onFaxDelivered"];
         delete?: never;
         options?: never;
@@ -4764,7 +4772,11 @@ export interface webhooks {
         };
         get?: never;
         put?: never;
-        /** Some pages transferred and the rest did not */
+        /**
+         * Some pages transferred and the rest did not
+         * @description **You may hear about one ending more than once. Dedupe on `eventId`.** The id is made from the fax and
+         *     the event type, and `occurredAt` is the end of the fax, so both are the same in every copy. `tags` and `pagesTotal` can be newer in a later copy.
+         */
         post: operations["onFaxPartial"];
         delete?: never;
         options?: never;
@@ -4784,6 +4796,9 @@ export interface webhooks {
         /**
          * The platform gave up on a fax
          * @description `data.failureCode` says why, in a vocabulary of fixed size.
+         *
+         *     **You may hear about one ending more than once. Dedupe on `eventId`.** The id is made from the fax and
+         *     the event type, and `occurredAt` is the end of the fax, so both are the same in every copy. `tags` and `pagesTotal` can be newer in a later copy.
          */
         post: operations["onFaxFailed"];
         delete?: never;
@@ -4801,7 +4816,11 @@ export interface webhooks {
         };
         get?: never;
         put?: never;
-        /** A fax was withdrawn by its sender before it ended */
+        /**
+         * A fax was withdrawn by its sender before it ended
+         * @description **You may hear about one ending more than once. Dedupe on `eventId`.** The id is made from the fax and
+         *     the event type, and `occurredAt` is the end of the fax, so both are the same in every copy. `tags` and `pagesTotal` can be newer in a later copy.
+         */
         post: operations["onFaxCancelled"];
         delete?: never;
         options?: never;
@@ -6846,6 +6865,7 @@ export interface components {
         /**
          * @description A SNAPSHOT of the fax, frozen when the transition happened — not a fresh read. A retry six
          *     hours later carries the same values, so a `fax.sending` event never says `delivered`.
+         *     The end of a sent fax can also come as a new copy with the same `eventId`; its `tags` and `pagesTotal` can be newer.
          *
          *     **No document content, no object keys and no URLs.** A webhook body travels to a third party
          *     over the public internet and is stored in their logs. Fetch the pages with your own
@@ -24651,7 +24671,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-c536-77f8-29fa-1425364a5b6c",
+                 *       "eventId": "8c4e2313-a4dd-572d-bbd4-d045395e708b",
                  *       "type": "fax.delivered",
                  *       "occurredAt": "2026-08-16T11:06:02+00:00",
                  *       "data": {
@@ -24702,7 +24722,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-a042-7b22-8128-83269b5b6aae",
+                 *       "eventId": "a2966624-d437-59d1-8340-50c4b01a58ed",
                  *       "type": "fax.partial",
                  *       "occurredAt": "2026-08-16T14:21:48+00:00",
                  *       "data": {
@@ -24753,7 +24773,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-8a0e-74d0-bb6b-f6912a204a16",
+                 *       "eventId": "55db5e65-b559-5599-b92c-0892f0436464",
                  *       "type": "fax.failed",
                  *       "occurredAt": "2026-08-16T15:40:19+00:00",
                  *       "data": {
@@ -24804,7 +24824,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "eventId": "0198c4a1-d684-7b7a-b815-35a1a923001a",
+                 *       "eventId": "fcf49e87-04d2-5e2b-8a26-5e0b2553f555",
                  *       "type": "fax.cancelled",
                  *       "occurredAt": "2026-08-16T16:02:55+00:00",
                  *       "data": {
