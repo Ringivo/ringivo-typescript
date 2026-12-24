@@ -9547,7 +9547,7 @@ export interface components {
             status: components["schemas"]["TeamsTrunkStatus"];
             /**
              * Format: date-time
-             * @description When it first became `ready`; its monthly fee starts then. `null` before.
+             * @description When it first became `ready`, with calling on at Microsoft; its monthly fee starts then. `null` before.
              */
             readyAt: string | null;
             /** Format: date-time */

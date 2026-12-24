@@ -434,7 +434,10 @@ tags:
 
       1. `POST /v1/teams-trunk-users` with the trunk, the Teams user or resource account (its sign-in
          name), its `kind` and its numbers. It answers **202** with `status: setting_up`.
-      2. Read it until `status` is `ready`.
+      2. Read it until `status` is `ready`: calling is on for it at Microsoft, normally 2 to 10 minutes
+         after the request. The first call can need a few more minutes. `failed` means that it is not set
+         up: it was refused, or Microsoft did not confirm it in about 100 minutes. Remove it, then add it
+         again.
       3. To remove it, `DELETE /v1/teams-trunk-users/{teamsTrunkUser}`. It answers **202** with
          `status: removing`; its numbers return to no route at once, and it is gone when the removal is
          done.
@@ -19564,7 +19567,7 @@ components:
         readyAt:
           type: [string, 'null']
           format: date-time
-          description: When it first became `ready`; its monthly fee starts then. `null` before.
+          description: When it first became `ready`, with calling on at Microsoft; its monthly fee starts then. `null` before.
         createdAt:
           type: string
           format: date-time
