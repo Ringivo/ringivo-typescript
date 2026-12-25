@@ -1,0 +1,18 @@
+# Strings that the secret scan (.github/workflows/secret-scan.yml) takes for secrets. Each one was traced
+# to its origin and is no secret. An entry gives the first characters and the exact length, so every other
+# value is still a finding. Trace a new value before you add it here.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "traced to its origin, no secret"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^9tK2xr4m[A-Za-z0-9]{24}$''',
+  '''^eyJ0eXAiOiJK[A-Za-z0-9]{24}\.\.\.$''',
+  '''^vm-[0-9]{20}-6cc082866aaf[0-9a-f]{20}$''',
+  '''^whsec_Zm9vYmFy[A-Za-z0-9]{32}$''',
+  '''^whsec_ZmFrZXNl[A-Za-z0-9]{36}$''',
+  '''^whsec_b3RoZXJz[A-Za-z0-9]{35}$''',
+  '''^whsec_bmV3c2Vj[A-Za-z0-9]{32}$''',
+]
