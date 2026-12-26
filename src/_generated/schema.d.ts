@@ -1937,10 +1937,10 @@ export interface paths {
          *     it up: the longest prefix of the number whose route has an entry the platform can use, then
          *     the default route. A disabled route is passed over. Each of the route's entries says whether
          *     it is tried now (`active`). With no route, the call goes to `platform` and `prefix` is
-         *     `null`. Send the digits only: 1 to 15 digits, country code first, with no `+` and no spaces
-         *     (422 otherwise). `911` and `933` answer with your emergency route (`emergency: true`, and the
-         *     entries of `/v1/outbound-routes/emergency`, or the `platform` emergency carrier when you
-         *     have none). The other N11 codes never use a route (422).
+         *     `null`. Send the digits only: 7 to 15 digits, country code first, with no `+` and no spaces
+         *     (422 otherwise: no route applies to a shorter number). `911` and `933` answer with your
+         *     emergency route (`emergency: true`, and the entries of `/v1/outbound-routes/emergency`, or the
+         *     `platform` emergency carrier when you have none). The other N11 codes never use a route (422).
          */
         post: operations["checkOutboundRoute"];
         delete?: never;
@@ -10390,7 +10390,7 @@ export interface components {
                 /** @enum {string} */
                 type: "outbound-route-checks";
                 attributes: {
-                    /** @description The digits of the number, country code first, with no `+`. */
+                    /** @description The digits of the number (7 to 15, or `911` or `933`), country code first, with no `+`. */
                     number: string;
                 };
             };
