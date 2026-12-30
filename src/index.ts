@@ -57,6 +57,8 @@
  * Your numbers are `client.phoneNumbers` — list and read them
  * (`numbers:read`), give one to a customer (`assign()`, `numbers:assign`),
  * and point it at the customer's phone system (`route()`, `numbers:route`).
+ * `setOutboundCallerName()` sets the name that people see when a number calls
+ * them (`numbers:update`).
  *
  * `client.messages.record()` records a text your own system already sent
  * through your own messaging-provider account, so staff see it in their

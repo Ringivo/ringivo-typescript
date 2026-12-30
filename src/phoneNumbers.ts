@@ -1,7 +1,7 @@
 /**
  * The numbers in your inventory: list them, read one, set your note on one,
- * give one to a customer, and point it at that customer's phone system, fax
- * account or SIP trunk.
+ * give one to a customer, point it at that customer's phone system, fax
+ * account or SIP trunk, and set the name that people see when it calls them.
  *
  *     const [number] = (await client.phoneNumbers.list({ e164: "+13025550100" })).data;
  *     await client.phoneNumbers.assign(number.id, customer.id);
@@ -15,11 +15,16 @@
  * routed number to another customer is unroute, unassign, assign, route, in
  * that order, and the gap in the middle is real.
  *
- * -- NONE OF THESE IS RESENT --------------------------------------------------
+ * -- NONE OF THESE FOUR VERBS IS SAFE TO REPEAT --------------------------------
  * The four verbs are POSTs and DELETEs whose second attempt answers a 409
  * (already assigned, already routed) or a 404 rather than the first answer.
  * The two DELETEs are resent on a transient failure like every DELETE; read a
  * 409 or 404 after one as "already done".
+ *
+ * -- THE OUTBOUND CALLER NAME HAS A SCOPE OF ITS OWN ----------------------------
+ * `setOutboundCallerName()` and `removeOutboundCallerName()` need
+ * `numbers:update`, which does nothing else: it does not move a number between
+ * customers and it does not write notes. Both answer the same when sent again.
  *
  * -- WHICH CUSTOMER HOLDS IT --------------------------------------------------
  * Both reads ask for `include=customer`, so `customerId` is always known:
@@ -235,6 +240,59 @@ export class PhoneNumbers {
    */
   async unroute(phoneNumberId: string, requestOptions?: RequestOptions): Promise<void> {
     await transportOf(this.client)["/v1/phone-numbers/{phoneNumber}/routing"].DELETE({
+      ...callOptions(this.client, requestOptions),
+      params: { path: { phoneNumber: idParam(phoneNumberId) } },
+    });
+  }
+
+  /**
+   * Set the outbound caller name of a number: the name that people see when
+   * this number calls them (CNAM). Read the number afterwards to see the name
+   * as we saved it, in `outboundCallerName`.
+   *
+   * The rules for a name: 1 to 15 characters; letters, digits, spaces and the
+   * marks `. , & - '`; at least one letter. Spaces at either end are removed,
+   * and two or more spaces together become one. A curly apostrophe becomes a
+   * straight one. We save capital letters, because phones show capital
+   * letters: `Harbor Dental` is saved as `HARBOR DENTAL`. Another name is an
+   * `UnprocessableEntityError` on `/name`.
+   *
+   * Sending the name that the number has is not an error and changes nothing,
+   * so this POST is resent like a read (ADR-0001 decision 1).
+   *
+   * A number on your own carrier and a number that has text messaging only
+   * cannot have a name: a `ConflictError` with
+   * `code === "outbound_caller_name_not_available"`. A toll-free number can
+   * have one. The name stays on the number when you take the number back from
+   * its customer or assign it to another customer.
+   *
+   * A credential issued for one customer cannot set the name (403). A number
+   * that is not yours answers 404.
+   *
+   * Needs `numbers:update`.
+   */
+  async setOutboundCallerName(phoneNumberId: string, name: string, requestOptions?: RequestOptions): Promise<void> {
+    await transportOf(this.client)["/v1/phone-numbers/{phoneNumber}/outbound-caller-name"].POST({
+      // Resendable: the API says that the name a number has changes nothing.
+      ...callOptions(this.client, requestOptions, true),
+      headers: { "Content-Type": JSON_MEDIA_TYPE },
+      params: { path: { phoneNumber: idParam(phoneNumberId) } },
+      body: { name },
+    });
+  }
+
+  /**
+   * Remove the outbound caller name of a number. It resolves also when the
+   * number had no name, and it is never refused with a 409, so a name that was
+   * saved before the number moved to your own carrier can still be removed.
+   *
+   * A credential issued for one customer cannot remove the name (403). A
+   * number that is not yours answers 404.
+   *
+   * Needs `numbers:update`.
+   */
+  async removeOutboundCallerName(phoneNumberId: string, requestOptions?: RequestOptions): Promise<void> {
+    await transportOf(this.client)["/v1/phone-numbers/{phoneNumber}/outbound-caller-name"].DELETE({
       ...callOptions(this.client, requestOptions),
       params: { path: { phoneNumber: idParam(phoneNumberId) } },
     });

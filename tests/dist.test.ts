@@ -345,7 +345,17 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.phoneNumbers))
         .filter((name) => name !== "constructor")
         .sort(),
-    ).toEqual(["assign", "get", "list", "route", "unassign", "unroute", "update"]);
+    ).toEqual([
+      "assign",
+      "get",
+      "list",
+      "removeOutboundCallerName",
+      "route",
+      "setOutboundCallerName",
+      "unassign",
+      "unroute",
+      "update",
+    ]);
   });
 
   it("exposes the caller ID, BYOT trunk and outbound route surfaces", async () => {

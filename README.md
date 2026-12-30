@@ -921,6 +921,31 @@ const number = await client.phoneNumbers.update(numberId, { notes: "Main line an
 number.notes; // "Main line and 911"
 ```
 
+`setOutboundCallerName()` sets the name that people see when a number calls
+them (CNAM), and `removeOutboundCallerName()` removes it. Both need
+`numbers:update`, a scope that does nothing else.
+
+```ts
+await client.phoneNumbers.setOutboundCallerName(numberId, "Harbor Dental");
+(await client.phoneNumbers.get(numberId)).outboundCallerName; // "HARBOR DENTAL"
+```
+
+- **The rules for a name:** 1 to 15 characters; letters, digits, spaces and the
+  marks `. , & - '`; at least one letter. Spaces at either end are removed, two
+  or more spaces together become one, and a curly apostrophe becomes a straight
+  one. We save capital letters, because phones show capital letters. Another
+  name is an `UnprocessableEntityError` on `/name`.
+- **A number on your own carrier and a number that has text messaging only
+  cannot have a name:** a `ConflictError` with `code`
+  `outbound_caller_name_not_available`. A toll-free number can have one. A
+  remove is never refused this way.
+- **The name stays on the number** when you take the number back from its
+  customer or assign it to another customer.
+- Both are safe to send again: the name that the number has changes nothing,
+  and a remove resolves also when the number had no name.
+- A credential issued for one customer cannot set or remove the name (403), and
+  it reads `outboundCallerName` on that customer's numbers.
+
 ## Verified caller IDs
 
 A verified caller ID is a number that one of your customers does not hold
@@ -1915,6 +1940,7 @@ what is safe to send twice, and only an answer that may be different next time:
   `outboundRoutes.create()`; the same key goes out on every attempt), and a
   POST the API declares safe to repeat (the app page sets, `setAppPage()` and
   `setRoleAppPage()`, each a whole replacement; `verifiedCallerIds.verify()`;
+  `phoneNumbers.setOutboundCallerName()`;
   `outboundRoutes.check()`, which changes nothing). A create with no key is
   sent **once**: if its answer is lost, a second POST could make a second row.
 - **When:** no answer (a refused or reset connection, a timeout), 408, 429,
@@ -2069,6 +2095,7 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.phoneNumbers.update(phoneNumberId, { notes })` | `numbers:assign` | Set your note on a number, or clear it with `null`. |
 | `client.phoneNumbers.assign(phoneNumberId, customerId)` / `unassign(phoneNumberId)` | `numbers:assign` | Give a number to a customer, or take it back. |
 | `client.phoneNumbers.route(phoneNumberId, target?)` / `unroute(phoneNumberId)` | `numbers:route` | Point a number at its customer's phone system (the default), a fax account or a SIP trunk, or stop it. |
+| `client.phoneNumbers.setOutboundCallerName(phoneNumberId, name)` / `removeOutboundCallerName(phoneNumberId)` | `numbers:update` | Set the name that people see when the number calls them (CNAM), or remove it. Safe to send again; resent like a read. |
 | `client.pbxNumbers.list({ phoneNumber?, state?, ids?, sort?, after?, before?, pageSize? })` / `get(id)` | `numbers:read` | Numbers inside your customers' phone systems. |
 | `client.pbxNumbers.create({ phoneNumberId, destination?, callerIdPrefix? })` / `delete(id)` / `retry(id)` | `numbers:route` | Add a routed number to its customer's phone system ("Add to PBX"; sent once), remove it, re-drive a `failed` add. |
 | `client.pbxNumbers.update(id, { destination?, callerIdPrefix? })` | `numbers:route` | Set where the number rings in the phone system. Answers 202 with your request in `destinationChange`; safe to send again. |

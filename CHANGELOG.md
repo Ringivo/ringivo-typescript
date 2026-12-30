@@ -13,6 +13,16 @@
   host name is a 400. `list()` does not take it, and `download()` needs none.
   New type `VoicemailRequestOptions`, which is `RequestOptions` and `pbxHost`.
   Migration: none.
+- **The outbound caller name of a number.**
+  `phoneNumbers.setOutboundCallerName(id, name)` sets the name that people see
+  when the number calls them (CNAM), and
+  `phoneNumbers.removeOutboundCallerName(id)` removes it. `PhoneNumber` now
+  reads `outboundCallerName`, the name as we saved it, in capital letters
+  (`null` when the number has none). A name is 1 to 15 characters; another one
+  is an `UnprocessableEntityError`. A number on your own carrier or with text
+  messaging only cannot have one (`ConflictError`
+  `outbound_caller_name_not_available`). Both calls are safe to send again, so
+  the client resends them like a read. Need `numbers:update`.
 - **Vendored API description.** The spec and the generated types are at the
   current API description (revision fc5635e).
 

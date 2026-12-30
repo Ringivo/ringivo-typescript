@@ -13,7 +13,8 @@
  * one that carries an `Idempotency-Key` the endpoint honours, a PATCH that
  * sets attributes to values (setting a value twice leaves the same value), or
  * a POST the API declares safe to repeat (an app page set, a whole
- * replacement; a caller ID verify; a route check, which changes nothing).
+ * replacement; a caller ID verify; an outbound caller name set, where the
+ * name the number has changes nothing; a route check, which changes nothing).
  * Any other POST with no key is never resent: if the first one
  * reached the API and only the answer was lost, a second would create a
  * second row.

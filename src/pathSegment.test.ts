@@ -136,6 +136,16 @@ const CALLS: Array<[string, Call, string]> = [
   ],
   ["customers.clearRoleAppPage (role)", (r, id) => r.customers.clearRoleAppPage(ID, id), "a role is required"],
   ["phoneNumbers.update", (r, id) => r.phoneNumbers.update(id, { notes: null }), "a phone number id is required"],
+  [
+    "phoneNumbers.setOutboundCallerName",
+    (r, id) => r.phoneNumbers.setOutboundCallerName(id, "Harbor Dental"),
+    "a phone number id is required",
+  ],
+  [
+    "phoneNumbers.removeOutboundCallerName",
+    (r, id) => r.phoneNumbers.removeOutboundCallerName(id),
+    "a phone number id is required",
+  ],
   ["verifiedCallerIds.get", (r, id) => r.verifiedCallerIds.get(id), "a verified caller id is required"],
   [
     "verifiedCallerIds.update",

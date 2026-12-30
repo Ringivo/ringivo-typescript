@@ -50,7 +50,9 @@ anthropic-sdk-typescript `ea8d7de`, stripe-node `6d5ed96` (all read
    `customers.setAppPage()`, `customers.setRoleAppPage()` and
    `pbx.subscribers.setAppPage()`: a whole replacement the API calls "safe to
    repeat", and asks for again after a 502; `pbx.voicemails.save()`, which
-   the API calls "safe to send again" and asks for again after its 503; `outboundRoutes.check()`, which
+   the API calls "safe to send again" and asks for again after its 503;
+   `phoneNumbers.setOutboundCallerName()`, where the API says that the name a
+   number has "is not an error" and changes nothing; `outboundRoutes.check()`, which
    changes nothing; `verifiedCallerIds.verify()`, which the API asks for
    again after a 502 and a 503, and answers again on a verified caller ID;
    a resend after no answer can use a second try of a wrong code): unlike

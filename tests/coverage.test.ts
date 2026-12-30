@@ -111,6 +111,8 @@ const COVERAGE: Record<string, string | { reason: typeof PAT | "SIGNED" | "MINT"
   updatePhoneNumber: "phoneNumbers.update",
   routePhoneNumber: "phoneNumbers.route",
   unroutePhoneNumber: "phoneNumbers.unroute",
+  setPhoneNumberOutboundCallerName: "phoneNumbers.setOutboundCallerName",
+  removePhoneNumberOutboundCallerName: "phoneNumbers.removeOutboundCallerName",
   disableNumberMessaging: { reason: PAT, note: "needs a person who can answer for the number" },
   listRegions: "regions.list",
   listPbxNumbers: "pbxNumbers.list",

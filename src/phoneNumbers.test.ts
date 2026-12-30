@@ -1,7 +1,7 @@
 /**
  * `client.phoneNumbers` and `client.regions`, read off the wire: the query
- * each read sends, the flat bodies the four verbs send, and what a number's
- * `customerId` is read from.
+ * each read sends, the flat bodies the verbs send, and what a number's
+ * `customerId` and `outboundCallerName` are read from.
  */
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -193,6 +193,95 @@ describe("phoneNumbers verbs", () => {
   it("refuses an empty id before any request", async () => {
     await expect(client().phoneNumbers.assign("", CUSTOMER_ID)).rejects.toThrow(/phone number id is required/);
     await expect(client().phoneNumbers.assign(NUMBER_ID, "")).rejects.toThrow(/customer id is required/);
+  });
+});
+
+describe("the outbound caller name of a number", () => {
+  const NAME_URL = `${NUMBER_URL}/outbound-caller-name`;
+
+  it("is set with one flat JSON member, the name as the caller wrote it", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(NAME_URL, async ({ request }) => {
+        await calls.record(request);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    const answer = await client().phoneNumbers.setOutboundCallerName(NUMBER_ID, "Harbor Dental");
+
+    expect(answer).toBeUndefined();
+    expect(JSON.parse(calls.last.body)).toEqual({ name: "Harbor Dental" });
+    expect(calls.last.request.headers.get("content-type")).toBe("application/json");
+  });
+
+  it("is sent again after a 503: the name a number has changes nothing", async () => {
+    const calls = new Calls();
+    const answers = [
+      () => HttpResponse.json({ errors: [{ status: "503" }] }, { status: 503, headers: { "Retry-After": "0" } }),
+      () => new HttpResponse(null, { status: 204 }),
+    ];
+    server.use(
+      http.post(NAME_URL, async ({ request }) => {
+        await calls.record(request);
+        return answers.shift()!();
+      }),
+    );
+
+    await client().phoneNumbers.setOutboundCallerName(NUMBER_ID, "Harbor Dental");
+
+    expect(calls.count).toBe(2);
+    expect(JSON.parse(calls.last.body)).toEqual({ name: "Harbor Dental" });
+  });
+
+  it("is refused for a number on your own carrier as a ConflictError with its code, sent once", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(NAME_URL, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json(
+          { errors: [{ status: "409", code: "outbound_caller_name_not_available", title: "Conflict" }] },
+          { status: 409 },
+        );
+      }),
+    );
+
+    const error = await client()
+      .phoneNumbers.setOutboundCallerName(NUMBER_ID, "Harbor Dental")
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as ConflictError).code).toBe("outbound_caller_name_not_available");
+    expect(calls.count).toBe(1);
+  });
+
+  it("is removed with a DELETE and no body", async () => {
+    const calls = new Calls();
+    server.use(
+      http.delete(NAME_URL, async ({ request }) => {
+        await calls.record(request);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    await expect(client().phoneNumbers.removeOutboundCallerName(NUMBER_ID)).resolves.toBeUndefined();
+
+    expect(calls.last.body).toBe("");
+  });
+
+  it.each([
+    ["the saved name", { outboundCallerName: { name: "HARBOR DENTAL" } }, "HARBOR DENTAL"],
+    ["null for a number with no saved name", { outboundCallerName: { name: null } }, null],
+    ["null when the API does not send it", {}, null],
+  ])("is read as %s", async (_name, attributes, expected) => {
+    const resource = numberResource(CUSTOMER_ID) as { attributes: object };
+    server.use(
+      http.get(NUMBER_URL, () =>
+        HttpResponse.json({ data: { ...resource, attributes: { ...resource.attributes, ...attributes } } }),
+      ),
+    );
+
+    expect((await client().phoneNumbers.get(NUMBER_ID)).outboundCallerName).toBe(expected);
   });
 });
 

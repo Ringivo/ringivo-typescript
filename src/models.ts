@@ -2463,6 +2463,13 @@ export interface PhoneNumber {
    * yours, not your customer's.
    */
   readonly notes: string | null;
+  /**
+   * The name that people see when this number calls them (CNAM), as we saved
+   * it, in capital letters (`phoneNumbers.setOutboundCallerName()`), or `null`
+   * when the number has no saved name. A credential issued for one customer
+   * reads it too, on that customer's numbers.
+   */
+  readonly outboundCallerName: string | null;
   readonly activatedAt: Date | null;
   readonly createdAt: Date | null;
   readonly raw: RawJson;
@@ -2488,6 +2495,7 @@ export function phoneNumberFromResource(resource: RawJson): PhoneNumber {
     messagingEnabled: boolean(nested(attributes, "messaging") ?? {}, "enabled") === true,
     voiceEnabled: boolean(nested(attributes, "voice") ?? {}, "enabled") === true,
     notes: text(attributes, "notes"),
+    outboundCallerName: text(nested(attributes, "outboundCallerName") ?? {}, "name"),
     activatedAt: instant(attributes.activatedAt),
     createdAt: instant(attributes.createdAt),
     raw: resource,
