@@ -269,6 +269,7 @@ export type {
   ListPbxSubscribersOptions,
   ListVoicemailsOptions,
   PlaceCallOptions,
+  VoicemailRequestOptions,
 } from "./pbx.js";
 export { HostedMessagingOrders, MessagingEnablements } from "./messagingRequests.js";
 export type {

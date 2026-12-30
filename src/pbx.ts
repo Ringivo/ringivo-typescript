@@ -560,6 +560,11 @@ function voicemailPath(subscriberId: string, key: string): { subscriber: string;
   };
 }
 
+/** `pbxHost` as the query member, or no member: a webhook that names no server carries `null`. */
+function pbxHostQuery(options: VoicemailRequestOptions = {}): { pbxHost?: string } {
+  return typeof options.pbxHost === "string" ? { pbxHost: options.pbxHost } : {};
+}
+
 /** The two path members of one transcript, each refused by its own name when empty. */
 function transcriptPath(
   callRecordId: string,
@@ -870,6 +875,24 @@ export interface ListVoicemailsOptions {
   state?: string | readonly string[];
 }
 
+/** What the calls that name one voicemail take last: every `RequestOptions` member, and `pbxHost`. */
+export interface VoicemailRequestOptions extends RequestOptions {
+  /**
+   * The phone system server to ask first. When you act on a voicemail webhook,
+   * send back the `pbxHost` of its `data`, as it is: that server has the
+   * change first.
+   *
+   * **You never need it.** Left off, `null` (nothing is sent) or empty, the API
+   * asks the customer's primary server. It chooses which server is asked
+   * first, and never what the answer is. A host name that is no server now is
+   * ignored, so an old webhook never makes a request fail.
+   *
+   * A value that is not one host name is refused with a 400: letters, digits,
+   * `.` and `-`, at most 253 characters.
+   */
+  pbxHost?: string | null;
+}
+
 /**
  * The `client.pbx.voicemails` namespace: one subscriber's mailbox.
  *
@@ -934,12 +957,15 @@ export class PbxVoicemails {
    * mailbox holds no voicemail with that key now (a deleted one stays one or
    * two nights), `not_found` when no subscriber of yours has that id.
    *
+   * After a voicemail webhook, pass the `pbxHost` of its `data` as
+   * `{ pbxHost }`: the server that has the change first is asked first.
+   *
    * Needs `pbx-voicemails:read`.
    */
-  async get(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<Voicemail> {
+  async get(subscriberId: string, key: string, requestOptions?: VoicemailRequestOptions): Promise<Voicemail> {
     const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}"].GET({
       ...callOptions(this.client, requestOptions),
-      params: { path: voicemailPath(subscriberId, key) },
+      params: { path: voicemailPath(subscriberId, key), query: pbxHostQuery(requestOptions) },
     });
 
     return voicemailFromResource(dataObject(data));
@@ -965,10 +991,14 @@ export class PbxVoicemails {
    *
    * Needs `pbx-voicemails:read`.
    */
-  async transcript(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<VoicemailTranscript> {
+  async transcript(
+    subscriberId: string,
+    key: string,
+    requestOptions?: VoicemailRequestOptions,
+  ): Promise<VoicemailTranscript> {
     const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}/transcript"].GET({
       ...callOptions(this.client, requestOptions),
-      params: { path: voicemailPath(subscriberId, key) },
+      params: { path: voicemailPath(subscriberId, key), query: pbxHostQuery(requestOptions) },
     });
 
     return voicemailTranscriptFromResource(dataObject(data));
@@ -995,13 +1025,17 @@ export class PbxVoicemails {
    * already removed from the trash cannot be restored), `not_found` when no
    * subscriber of yours has that id.
    *
+   * `list()` always reads the customer's primary server, so for a moment after
+   * a save or a delete with `pbxHost`, it can still show the message where it
+   * was.
+   *
    * Needs `pbx-voicemails:write`.
    */
-  async save(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<Voicemail> {
+  async save(subscriberId: string, key: string, requestOptions?: VoicemailRequestOptions): Promise<Voicemail> {
     const { data } = await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}/save"].POST({
       // Resendable: the API says a repeated save changes nothing.
       ...callOptions(this.client, requestOptions, true),
-      params: { path: voicemailPath(subscriberId, key) },
+      params: { path: voicemailPath(subscriberId, key), query: pbxHostQuery(requestOptions) },
     });
 
     return voicemailFromResource(dataObject(data));
@@ -1024,10 +1058,10 @@ export class PbxVoicemails {
    *
    * Needs `pbx-voicemails:write`.
    */
-  async delete(subscriberId: string, key: string, requestOptions?: RequestOptions): Promise<void> {
+  async delete(subscriberId: string, key: string, requestOptions?: VoicemailRequestOptions): Promise<void> {
     await transportOf(this.client)["/v1/pbx/subscribers/{subscriber}/voicemails/{key}"].DELETE({
       ...callOptions(this.client, requestOptions),
-      params: { path: voicemailPath(subscriberId, key) },
+      params: { path: voicemailPath(subscriberId, key), query: pbxHostQuery(requestOptions) },
     });
   }
 

@@ -77,7 +77,10 @@ anthropic-sdk-typescript `ea8d7de`, stripe-node `6d5ed96` (all read
    polling read) is one page.
 4. **A last `RequestOptions` argument on every method** — `timeoutMs`,
    `maxRetries`, `signal`, `headers` — and client options `fetch`,
-   `defaultHeaders`, `maxRetries`. Header precedence, lowest first: the
+   `defaultHeaders`, `maxRetries`. A query parameter that the API adds to a
+   method already released goes into that last argument, as a type that
+   extends `RequestOptions` (`VoicemailRequestOptions` and its `pbxHost`), so
+   a call written before it stays valid. Header precedence, lowest first: the
    client's `defaultHeaders`, the method's own (its `Accept` and
    `Content-Type`), the call's `headers`, then this package's `User-Agent`
    and `Authorization`. An `Idempotency-Key` in a call's `headers` makes that

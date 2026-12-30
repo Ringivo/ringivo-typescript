@@ -1,5 +1,21 @@
 # Release notes
 
+## Unreleased — Added
+
+- **After a voicemail webhook, ask the server that has the change first:
+  `pbxHost`.** `pbx.voicemails.get()`, `transcript()`, `save()` and `delete()`
+  take an optional `pbxHost` in their last argument, sent as a query
+  parameter. The `data` of `pbx.voicemail.created`, `.saved`, `.deleted`,
+  `.purged` and `pbx.voicemail_transcript.created` can carry `pbxHost` (a host
+  name or `null`): send it back as it is. You never need it: left off or
+  `null`, no parameter is sent and the API asks the customer's primary server,
+  and a host name that is no server now is ignored. A value that is not one
+  host name is a 400. `list()` does not take it, and `download()` needs none.
+  New type `VoicemailRequestOptions`, which is `RequestOptions` and `pbxHost`.
+  Migration: none.
+- **Vendored API description.** The spec and the generated types are at the
+  current API description (revision fc5635e).
+
 ## 0.30.1 (2026-12-16) — Fixed
 
 - 0.30.0 was never published to npm: a publish-test fix. The release job's

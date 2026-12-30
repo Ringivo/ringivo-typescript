@@ -11,6 +11,9 @@
  *   `contentUrl`.
  * - `transcript()` reads our transcript from its own sub-resource,
  *   `.../voicemails/{key}/transcript`: plain text, no turns.
+ * - `get()`, `transcript()`, `save()` and `delete()` take `pbxHost`, the
+ *   server a voicemail webhook named. It is one query parameter, and a webhook
+ *   with no host must send none.
  * - `download()` follows the link WITHOUT the bearer token. The link is on
  *   the same API host the token goes to, which is why that is asserted.
  *
@@ -21,6 +24,8 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Calls, mockServer } from "../tests/msw.js";
+import type { components } from "./_generated/schema.js";
+import type { VoicemailRequestOptions } from "./index.js";
 import {
   ApiConnectionError,
   InternalServerError,
@@ -29,6 +34,7 @@ import {
   Ringivo,
   VERSION,
   isRetryable,
+  parseMessageEvent,
 } from "./index.js";
 
 const BASE_URL = "https://api.yourprovider.example";
@@ -40,6 +46,7 @@ const VOICEMAIL_URL = `${VOICEMAILS_URL}/${KEY}`;
 const TRANSCRIPT_URL = `${VOICEMAIL_URL}/transcript`;
 const CONTENT_PATH = `${VOICEMAIL_URL}/content`;
 const CONTENT_URL = `${CONTENT_PATH}?domain=acme.example&expires=1796942339&user=101&signature=c2lnbmVk`;
+const PBX_HOST = "core1-west.pbx.example";
 const TEXT = "Hi, it is Ada. Please call me back about the appointment.";
 
 const server = mockServer();
@@ -544,5 +551,100 @@ describe("voicemails.delete", () => {
 
     expect(error).toBeInstanceOf(PermissionDeniedError);
     expect(calls.count).toBe(1);
+  });
+});
+
+describe("pbxHost, the server a voicemail webhook named", () => {
+  /** Answers every voicemail call, and records it. */
+  function answerEverything(): Calls {
+    const calls = new Calls();
+    server.use(
+      http.all(`${BASE_URL}/v1/*`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json(read());
+      }),
+    );
+    return calls;
+  }
+
+  const CALLS: Record<string, (options?: VoicemailRequestOptions) => Promise<unknown>> = {
+    get: (options) => client().pbx.voicemails.get(SUBSCRIBER_ID, KEY, options),
+    transcript: (options) => client().pbx.voicemails.transcript(SUBSCRIBER_ID, KEY, options),
+    save: (options) => client().pbx.voicemails.save(SUBSCRIBER_ID, KEY, options),
+    delete: (options) => client().pbx.voicemails.delete(SUBSCRIBER_ID, KEY, options),
+  };
+
+  describe.each([
+    ["get", "GET", VOICEMAIL_URL],
+    ["transcript", "GET", TRANSCRIPT_URL],
+    ["save", "POST", `${VOICEMAIL_URL}/save`],
+    ["delete", "DELETE", VOICEMAIL_URL],
+  ])("on voicemails.%s", (call, method, url) => {
+    it.each<[string, VoicemailRequestOptions | undefined, string]>([
+      ["a host as one query parameter", { pbxHost: PBX_HOST }, `?pbxHost=${PBX_HOST}`],
+      ["null as no parameter", { pbxHost: null }, ""],
+      ["undefined as no parameter", { pbxHost: undefined }, ""],
+      ["no parameter for a call written before it existed", { maxRetries: 0 }, ""],
+      ["no parameter for a call with no options", undefined, ""],
+    ])("sends %s", async (_name, options, query) => {
+      const calls = answerEverything();
+
+      await CALLS[call]!(options);
+
+      expect(calls.last.request.method).toBe(method);
+      expect(calls.last.request.url).toBe(`${url}${query}`);
+    });
+  });
+
+  it("keeps the per-call options beside it", async () => {
+    const calls = answerEverything();
+
+    await client().pbx.voicemails.get(SUBSCRIBER_ID, KEY, {
+      pbxHost: PBX_HOST,
+      headers: { "X-Correlation-Id": "job-7" },
+    });
+
+    expect(calls.last.url.searchParams.get("pbxHost")).toBe(PBX_HOST);
+    expect(calls.last.request.headers.get("x-correlation-id")).toBe("job-7");
+  });
+
+  // The three bodies a receiver can get, typed against the generated shapes:
+  // `npm run typecheck` fails the day a sync makes `pbxHost` required, or no
+  // longer nullable. The last one is a body made before the API sent the
+  // member (a delivery that is sent again keeps the body it was made with).
+  const NAMES_A_SERVER: components["schemas"]["VoicemailEvent"] = {
+    eventId: "9c3e2a71-4b5d-5e6f-8a9b-0c1d2e3f4a5b",
+    type: "pbx.voicemail.created",
+    occurredAt: "2026-12-11T15:30:12+00:00",
+    data: { subscriberId: SUBSCRIBER_ID, key: KEY, pbxHost: PBX_HOST },
+  };
+  const NAMES_NONE: components["schemas"]["VoicemailTranscriptCreatedEvent"] = {
+    eventId: "6f1c2b8e-0a4d-5e7f-9b3a-1c2d3e4f5a6b",
+    type: "pbx.voicemail_transcript.created",
+    occurredAt: "2026-12-11T15:30:41+00:00",
+    data: { subscriberId: SUBSCRIBER_ID, key: KEY, pbxHost: null },
+  };
+  const MADE_BEFORE_THE_MEMBER: components["schemas"]["VoicemailEvent"] = {
+    eventId: "1a2b3c4d-5e6f-5a7b-8c9d-0e1f2a3b4c5d",
+    type: "pbx.voicemail.saved",
+    occurredAt: "2026-12-11T16:02:47+00:00",
+    data: { subscriberId: SUBSCRIBER_ID, key: KEY },
+  };
+
+  it.each([
+    ["a host", NAMES_A_SERVER, `?pbxHost=${PBX_HOST}`],
+    ["null", NAMES_NONE, ""],
+    ["no member", MADE_BEFORE_THE_MEMBER, ""],
+  ])("goes back on the read from a webhook body with %s", async (_name, body, query) => {
+    const calls = answerEverything();
+
+    // A voicemail event is no message event: the parser hands its body back whole.
+    const event = parseMessageEvent(JSON.parse(JSON.stringify(body)));
+    const { subscriberId, key, pbxHost } = event.raw.data as typeof body.data;
+    await client().pbx.voicemails.get(subscriberId, key, { pbxHost });
+
+    expect(event.type).toBeNull();
+    expect(event.raw).toEqual(body);
+    expect(calls.last.request.url).toBe(`${VOICEMAIL_URL}${query}`);
   });
 });
