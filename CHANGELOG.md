@@ -22,7 +22,8 @@
   is an `UnprocessableEntityError`. A number on your own carrier or with text
   messaging only cannot have one (`ConflictError`
   `outbound_caller_name_not_available`). Both calls are safe to send again, so
-  the client resends them like a read. Need `numbers:update`.
+  the client resends them like a read. Need `numbers:update`. Migration: none,
+  unless you build `PhoneNumber` objects yourself; the member is new.
 - **Vendored API description.** The spec and the generated types are at the
   current API description (revision fc5635e).
 

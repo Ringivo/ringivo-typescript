@@ -889,8 +889,12 @@ export interface VoicemailRequestOptions extends RequestOptions {
    *
    * A value that is not one host name is refused with a 400: letters, digits,
    * `.` and `-`, at most 253 characters.
+   *
+   * `undefined` is in the type by name, because a webhook body can lack the
+   * member: `{ pbxHost: event.data.pbxHost }` also compiles in a project with
+   * `exactOptionalPropertyTypes`.
    */
-  pbxHost?: string | null;
+  pbxHost?: string | null | undefined;
 }
 
 /**

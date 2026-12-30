@@ -433,9 +433,11 @@ export class TeamsTrunks {
    * users with `teamsTrunkUsers.create()`.
    *
    * A connection that is not `ready` is a `ConflictError`
-   * `teams_trunk_refused`. A name another trunk of the customer has, or an
-   * `emergencyNumber` with no E911 address, is an `UnprocessableEntityError`
-   * on that member. Sent once, never resent.
+   * `teams_trunk_refused`. So is a request while the list of addresses that a
+   * Teams trunk takes calls from cannot be used: contact support. A name
+   * another trunk of the customer has, or an `emergencyNumber` with no E911
+   * address, is an `UnprocessableEntityError` on that member. Sent once, never
+   * resent.
    *
    * Needs `teams:write`.
    */
