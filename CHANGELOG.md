@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased — Added
+## 0.31.0 (2026-12-30) — Added
 
 - **After a voicemail webhook, ask the server that has the change first:
   `pbxHost`.** `pbx.voicemails.get()`, `transcript()`, `save()` and `delete()`
