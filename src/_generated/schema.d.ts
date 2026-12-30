@@ -710,6 +710,10 @@ export interface paths {
          *     system signs in to. It is fixed at creation: an update that sends another label is refused
          *     with a **422**.
          *
+         *     A new `register` trunk uses UDP on port 5060, and we refuse a registration or a call over
+         *     another transport, an emergency call included. If the phone system must use TCP or TLS, ask
+         *     us to set the transport of the trunk.
+         *
          *     **A `static` trunk is refused here with a 409**, because it must name an enabled destination
          *     and destinations are their own resource.
          */
@@ -751,6 +755,9 @@ export interface paths {
          * @description A sparse PATCH of one attribute leaves every other field alone. Omitting `password` leaves the
          *     stored credential as it is — it is never cleared by omission, because a trunk with no password
          *     can neither register nor be challenged.
+         *
+         *     A change of `mode` to `static` also changes the transport that we accept from the phone system to the one
+         *     of the trunk's destinations. A call over another transport is then refused, also a call to 911.
          *
          *     A trunk cannot be moved to another customer, and its addresses and destinations are not
          *     edited here: naming `sipTrunkIps` or `sipTrunkTargets` is a 422 that says where they live.
@@ -940,6 +947,9 @@ export interface paths {
          * Add a destination
          * @description `host` is an IPv4 literal or a hostname. **A blank `port` is a meaning, not an omission**: it
          *     resolves the host through DNS SRV, and naming a port disables that lookup.
+         *
+         *     All destinations of a trunk use one `transport`, and on a `static` trunk it is also the only
+         *     transport that we accept from the phone system. A different one is refused with a 422.
          */
         post: operations["createSipTrunkDestination"];
         delete?: never;
@@ -974,6 +984,11 @@ export interface paths {
          * Change a destination, or park it
          * @description `enabled: false` keeps the row and takes it out of the failover set, which is how a
          *     maintenance window is expressed. A destination cannot be moved to another trunk.
+         *
+         *     A `transport` that differs from the trunk's other destinations is refused with a 422. On a
+         *     `static` trunk, a change of the only destination's `transport` also changes the one that we
+         *     accept from the phone system. While the transport of a trunk is not set yet, a different `transport` is
+         *     refused with a 422: contact support.
          */
         patch: operations["updateSipTrunkDestination"];
         trace?: never;
@@ -1633,7 +1648,8 @@ export interface paths {
          *       **422** `validation_failed` on `name`.
          *     - `emergencyNumber` is one of the customer's numbers with an E911 address, or `null` for the
          *       caller ID of each call. Another number is a **422** `validation_failed` on `emergencyNumber`.
-         *     - A Teams connection that is not `ready` is a **409** `teams_trunk_refused`.
+         *     - A Teams connection that is not `ready` is a **409** `teams_trunk_refused`. So is a request while
+         *       the list of addresses that a Teams trunk takes calls from cannot be used: contact support.
          *     - A Teams connection that is not yours answers **404**.
          *     - **Limit:** 30 requests a minute for each credential or person of your account. The next one
          *       answers **429** with `Retry-After`.
@@ -2847,6 +2863,58 @@ export interface paths {
          *     sentence asks for — is itself refused while the number stands in a phone system.
          */
         delete: operations["unassignPhoneNumberFromCustomer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/phone-numbers/{phoneNumber}/outbound-caller-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the outbound caller name of a number
+         * @description Sets the name that people see when this number calls them (CNAM). Read the number afterwards
+         *     to see the name as we saved it, in `outboundCallerName`.
+         *
+         *     The rules for a name: 1 to 15 characters; letters, digits, spaces and the marks `. , & - '`;
+         *     at least one letter. Spaces at either end are removed, and two or more spaces together become
+         *     one. A curly apostrophe (`’`) becomes a straight one. We save capital letters, because phones
+         *     show capital letters: `Harbor Dental` is saved as `HARBOR DENTAL`.
+         *
+         *     **The body is flat JSON with one member, `name`, and a JSON:API document is refused with a
+         *     400**, as on the calls that assign and route a number.
+         *
+         *     Sending the name that the number has is not an error: the answer is 204 and nothing changes.
+         *
+         *     A number on your own carrier and a number that has text messaging only cannot have a name
+         *     (409, `outbound_caller_name_not_available`). A toll-free number can have one.
+         *
+         *     The name stays on the number when you take the number back from its customer or assign it
+         *     to another customer. Remove it with DELETE.
+         *
+         *     **A credential scoped to one customer cannot set the name (403).** Only the reseller sets
+         *     it. A number that is not yours answers 404.
+         */
+        post: operations["setPhoneNumberOutboundCallerName"];
+        /**
+         * Remove the outbound caller name of a number
+         * @description Removes the saved name. No body. The answer is 204, also when the number had no name. This
+         *     call never answers 409, so a name that was saved before the number moved to your own
+         *     carrier can still be removed.
+         *
+         *     **A credential scoped to one customer cannot remove the name (403).** A number that is not
+         *     yours answers 404.
+         */
+        delete: operations["removePhoneNumberOutboundCallerName"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5246,9 +5314,11 @@ export interface webhooks {
          *
          *     **The words are not in this body.** `data` names the voicemail: `subscriberId` and `key`
          *     are the address of the voicemail; its words are at
-         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}/transcript`, as plain text. A
-         *     message with no speech in it also sends this event; its transcript's `text` is empty. Both
-         *     reads answer 404 `voicemail_not_found` when the message has gone from the mailbox.
+         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}/transcript`, as plain text.
+         *     `pbxHost` is the phone system server that asked for the transcript (or `null`): send it back
+         *     on a read, and we ask that server first. A message with no speech in it also sends this event;
+         *     its transcript's `text` is empty. Both reads answer 404 `voicemail_not_found` when the message
+         *     has gone from the mailbox.
          *
          *     **At most one transcript for each voicemail.** A repeat of one send carries the same
          *     `eventId`: the id is derived from the transcript. Dedupe on it, as the envelope says.
@@ -5284,15 +5354,17 @@ export interface webhooks {
          *     when the phone system sends the change again or two of its servers each report it. Every copy
          *     has the same `eventId`: dedupe on it.
          *
-         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
-         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
-         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
-         *     an order other than the order they were made in.
+         *     **The body is the address of the voicemail, and the server that reported the change.** `data`
+         *     has `subscriberId` and `key`, the path of its read,
+         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`, and `pbxHost`, the phone system
+         *     server that has the change first (or `null`). Send `pbxHost` back on the read, and we ask that
+         *     server first. No link and no text. The read is the truth: an event can be lost, and two changes
+         *     can arrive in an order other than the order they were made in.
          *
          *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
-         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
-         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
-         *     same id.
+         *     name, so every copy of one change has the same id, also when two copies name two servers in
+         *     `pbxHost`. Dedupe on it, as the envelope says. The same change made again later (a voicemail
+         *     saved, deleted and saved again) also carries the same id.
          *
          *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
          *     this event.
@@ -5320,15 +5392,17 @@ export interface webhooks {
          * @description Fired when a voicemail moved to the saved folder: a user saved it, or took it back out of the
          *     trash. Its read then has `state: saved`.
          *
-         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
-         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
-         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
-         *     an order other than the order they were made in.
+         *     **The body is the address of the voicemail, and the server that reported the change.** `data`
+         *     has `subscriberId` and `key`, the path of its read,
+         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`, and `pbxHost`, the phone system
+         *     server that has the change first (or `null`). Send `pbxHost` back on the read, and we ask that
+         *     server first. No link and no text. The read is the truth: an event can be lost, and two changes
+         *     can arrive in an order other than the order they were made in.
          *
          *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
-         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
-         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
-         *     same id.
+         *     name, so every copy of one change has the same id, also when two copies name two servers in
+         *     `pbxHost`. Dedupe on it, as the envelope says. The same change made again later (a voicemail
+         *     saved, deleted and saved again) also carries the same id.
          *
          *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
          *     this event.
@@ -5356,15 +5430,17 @@ export interface webhooks {
          * @description Fired when a voicemail moved to the trash. Its read then has `state: deleted`. The phone
          *     system removes it for good after one or two nights, and sends `pbx.voicemail.purged` then.
          *
-         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
-         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
-         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
-         *     an order other than the order they were made in.
+         *     **The body is the address of the voicemail, and the server that reported the change.** `data`
+         *     has `subscriberId` and `key`, the path of its read,
+         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`, and `pbxHost`, the phone system
+         *     server that has the change first (or `null`). Send `pbxHost` back on the read, and we ask that
+         *     server first. No link and no text. The read is the truth: an event can be lost, and two changes
+         *     can arrive in an order other than the order they were made in.
          *
          *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
-         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
-         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
-         *     same id.
+         *     name, so every copy of one change has the same id, also when two copies name two servers in
+         *     `pbxHost`. Dedupe on it, as the envelope says. The same change made again later (a voicemail
+         *     saved, deleted and saved again) also carries the same id.
          *
          *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
          *     this event.
@@ -5392,15 +5468,17 @@ export interface webhooks {
          * @description Fired when a voicemail left the mailbox for good: the nightly pass emptied the trash, or a
          *     user deleted it from the trash. Its read now answers 404 `voicemail_not_found`.
          *
-         *     **The body is the address of the voicemail, and nothing else.** `data` has `subscriberId` and
-         *     `key`, the path of its read, `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`. No
-         *     link and no text. The read is the truth: an event can be lost, and two changes can arrive in
-         *     an order other than the order they were made in.
+         *     **The body is the address of the voicemail, and the server that reported the change.** `data`
+         *     has `subscriberId` and `key`, the path of its read,
+         *     `GET /v1/pbx/subscribers/{subscriberId}/voicemails/{key}`, and `pbxHost`, the phone system
+         *     server that has the change first (or `null`). Send `pbxHost` back on the read, and we ask that
+         *     server first. No link and no text. The read is the truth: an event can be lost, and two changes
+         *     can arrive in an order other than the order they were made in.
          *
          *     **Copies carry one `eventId`.** The id is made from the subscriber, the key and the event
-         *     name, so every copy of one change has the same id. Dedupe on it, as the envelope says. The
-         *     same change made again later (a voicemail saved, deleted and saved again) also carries the
-         *     same id.
+         *     name, so every copy of one change has the same id, also when two copies name two servers in
+         *     `pbxHost`. Dedupe on it, as the envelope says. The same change made again later (a voicemail
+         *     saved, deleted and saved again) also carries the same id.
          *
          *     **Scope: `tenant` and `customer`.** Only a change in a mailbox of one of your customers sends
          *     this event.
@@ -5886,7 +5964,7 @@ export interface components {
          *     detail.
          * @enum {string}
          */
-        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "fax_cancel_first" | "fax_on_call" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_transcript_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "teams_not_available" | "teams_connection_exists" | "teams_connection_not_waiting" | "teams_connection_not_ready" | "teams_pbx_user_exists" | "teams_connection_in_use" | "teams_removal_not_queued" | "caller_id_has_e911_address" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_routes_replace_too_large" | "byot_trunk_passwords_unavailable" | "byot_trunk_writes_paused" | "teams_trunk_refused" | "teams_trunk_user_exists" | "teams_users_unavailable" | "teams_trunk_removal_not_queued" | "number_on_teams_trunk_user" | "pbx_number_not_active" | "pbx_number_missing" | "pbx_number_held_by_another_domain" | "pbx_number_has_two_rules" | "pbx_number_by_time_of_day" | "destination_target_unknown" | "destination_number_not_valid" | "phone_system_unavailable" | "destination_not_confirmed" | "number_is_trunk_caller_id";
+        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "fax_cancel_first" | "fax_on_call" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "email_not_confirmed" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_transcript_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "teams_not_available" | "teams_connection_exists" | "teams_connection_not_waiting" | "teams_connection_not_ready" | "teams_pbx_user_exists" | "teams_connection_in_use" | "teams_removal_not_queued" | "caller_id_has_e911_address" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_routes_replace_too_large" | "byot_trunk_passwords_unavailable" | "byot_trunk_writes_paused" | "teams_trunk_refused" | "teams_trunk_user_exists" | "teams_users_unavailable" | "teams_trunk_removal_not_queued" | "number_on_teams_trunk_user" | "pbx_number_not_active" | "pbx_number_missing" | "pbx_number_held_by_another_domain" | "pbx_number_has_two_rules" | "pbx_number_by_time_of_day" | "destination_target_unknown" | "destination_number_not_valid" | "phone_system_unavailable" | "destination_not_confirmed" | "number_is_trunk_caller_id";
         ErrorDocument: {
             errors: components["schemas"]["Error"][];
         };
@@ -6103,7 +6181,8 @@ export interface components {
                 id: string;
                 /**
                  * @description Only `notes` may CHANGE. Any other attribute may be echoed back with its current
-                 *     value, and is a 422 with a different one.
+                 *     value, and is a 422 with a different one. `outboundCallerName` too: set it with
+                 *     `POST /v1/phone-numbers/{id}/outbound-caller-name`.
                  */
                 attributes?: {
                     notes?: string | null;
@@ -6442,6 +6521,7 @@ export interface components {
                 notes?: string | null;
                 messaging?: components["schemas"]["PhoneNumberMessaging"];
                 voice?: components["schemas"]["PhoneNumberVoice"];
+                outboundCallerName?: components["schemas"]["PhoneNumberOutboundCallerName"];
             };
             relationships?: {
                 customer?: components["schemas"]["RelationshipToOne"];
@@ -6512,6 +6592,30 @@ export interface components {
             included?: components["schemas"]["CustomerResource"][];
             links?: components["schemas"]["CollectionLinks"];
             meta?: components["schemas"]["DocumentMeta"];
+        };
+        /**
+         * @description The name that people see when this number calls them (CNAM), as we saved it. `name` is
+         *     `null` when the number has no saved name. Each number has the attribute, and a credential
+         *     scoped to one customer reads it too, on that customer's numbers. Set it with
+         *     `POST /v1/phone-numbers/{id}/outbound-caller-name`, and remove it with DELETE on the same path.
+         */
+        PhoneNumberOutboundCallerName: {
+            /** @example HARBOR DENTAL */
+            name: string | null;
+        };
+        /**
+         * @description The body of the call: FLAT JSON, like the bodies of the calls that assign and route a
+         *     number. A `data` member is refused with a **400**.
+         */
+        PhoneNumberOutboundCallerNameRequest: {
+            /**
+             * @description 1 to 15 characters after the spaces at either end are removed: letters (capital or
+             *     small), digits, spaces and the marks `. , & - '`, with at least one letter. Small
+             *     letters are saved as capital letters. The server checks these rules and answers 422;
+             *     the schema leaves the length to it, because it counts after it removes spaces.
+             * @example Harbor Dental
+             */
+            name: string;
         };
         /**
          * @description The body of an assignment — FLAT JSON rather than a JSON:API document, because the verb moves
@@ -6743,7 +6847,7 @@ export interface components {
             /** @description What your server answered. Null when we never reached it. */
             statusCode?: number | null;
             durationMs?: number | null;
-            /** @description Why we could not reach you, when that is the reason. */
+            /** @description Why we could not reach you, or that we did not send the event yet, when that is the reason. */
             error?: string | null;
             /** Format: date-time */
             nextAttemptAt?: string | null;
@@ -7361,6 +7465,12 @@ export interface components {
             subscriberId: string;
             /** @description The voicemail's key, its file name without `.wav` — the `{key}` of its read. */
             key: string;
+            /**
+             * @description The phone system server that asked for the transcript: a host name. Send it back as the
+             *     `pbxHost` parameter of the voicemail's read or of its transcript to have that server asked
+             *     first. `null` when we cannot name one; read a body without it as `null`.
+             */
+            pbxHost?: string | null;
         };
         VoicemailTranscriptCreatedEvent: components["schemas"]["WebhookEventEnvelope"] & {
             data: components["schemas"]["VoicemailTranscriptCreatedEventData"];
@@ -7374,6 +7484,13 @@ export interface components {
             subscriberId: string;
             /** @description The voicemail's key, its file name without `.wav` — the `{key}` of its read. */
             key: string;
+            /**
+             * @description The phone system server that reported the change: a host name. It has the change first. Send
+             *     it back as the `pbxHost` parameter of the voicemail's read, its transcript, a save or a
+             *     delete to have that server asked first. `null` when we cannot name one; read a body without
+             *     it as `null`. It is not in the `eventId`: two copies of one change can name two servers.
+             */
+            pbxHost?: string | null;
         };
         /** @description The body of `pbx.voicemail.created`, `.saved`, `.deleted` and `.purged`. */
         VoicemailEvent: components["schemas"]["WebhookEventEnvelope"] & {
@@ -8490,7 +8607,8 @@ export interface components {
             state?: components["schemas"]["ProvisioningState"];
             /**
              * @description While provisioning, the step we reached; after a failure, the reason — the vendor's own
-             *     sentence where there is one, because it is what names the fix.
+             *     sentence where there is one, because it is what names the fix. When the registration
+             *     stopped on our side, a sentence that says so: our support can see why.
              */
             stateDetail?: string | null;
             /** Format: date-time */
@@ -9631,7 +9749,9 @@ export interface components {
          */
         SipTrunkMediaMode: "anchored" | "direct" | "srtp";
         /**
-         * @description The transport a destination is reached over.
+         * @description The transport a destination is reached over. All destinations of a trunk use the same one, and
+         *     on a `static` trunk it is also the only one that we accept from the phone system: `udp` and
+         *     `tcp` on port 5060, `tls` on port 5061.
          * @enum {string}
          */
         SipTrunkTransport: "udp" | "tcp" | "tls";
@@ -11740,6 +11860,18 @@ export interface components {
             };
         };
         /**
+         * @description `pbxHost` is not one host name: it has a character other than a letter, a digit, `.` or `-`, is
+         *     longer than 253 characters, or was sent more than once. `source.parameter` is `pbxHost`.
+         */
+        BadVoicemailPbxHost: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
          * @description A query parameter was not one this collection accepts — an unknown filter value, a
          *     `page[size]` past the ceiling, a `filter[tag]` with no tag name, or a list-valued filter
          *     sent without its brackets (`filter[id]=<id>` instead of `filter[id][]=<id>`). Refused
@@ -12081,6 +12213,23 @@ export interface components {
          * @example vm-20261209153012004211-6cc082866aafdc5dee7a480c2d339c76
          */
         VoicemailKey: string;
+        /**
+         * @description The phone system server to ask first. When you act on a voicemail webhook, send back the
+         *     `pbxHost` of its `data`, as it is: that server has the change first.
+         *
+         *     **You never need it.** With none, or an empty one, we ask the customer's primary server. It
+         *     chooses which server we ask first, and never what the answer is. A host name that is not one of
+         *     our servers now is ignored, so an old webhook never makes a request fail.
+         *
+         *     A save or a delete runs on the server that has the message, and the list always reads the
+         *     customer's primary server. So for a moment after a save or a delete with `pbxHost`, the list can
+         *     still show the message where it was.
+         *
+         *     A value that is not one host name is refused with a **400**: letters, digits, `.` and `-`, at
+         *     most 253 characters, sent once.
+         * @example core1-west.pbx.example
+         */
+        VoicemailPbxHost: string;
         /**
          * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
          *     that is not a positive whole number, is refused with a 400 whose error carries
@@ -16353,7 +16502,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The Teams connection is not ready (`code: teams_trunk_refused`). */
+            /** @description The Teams connection is not ready, or a Teams trunk cannot be added now (`code: teams_trunk_refused`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19857,6 +20006,140 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    setPhoneNumberOutboundCallerName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Harbor Dental"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PhoneNumberOutboundCallerNameRequest"];
+            };
+        };
+        responses: {
+            /** @description The number has that outbound caller name. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The body was a JSON:API document, or it carries a member that this endpoint does not
+             *     take. Each such member is its own error with `code: unknown_member` and
+             *     `source.parameter` naming it.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description The credential is scoped to one customer, or it does not hold the permission
+             *     `numbers.outbound-caller-name` (through the scope `numbers:update`, or through the role
+             *     of the person behind a personal access token).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The number's own state refuses a name (`code: outbound_caller_name_not_available`): it is
+             *     on your own carrier, or it has text messaging only. `detail` says which.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "outbound_caller_name_not_available",
+                     *           "title": "Conflict",
+                     *           "detail": "This number is on your own carrier. Set its caller name with that carrier."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description `name` is missing or empty (send DELETE to remove a name), longer than 15 characters, has
+             *     a character that is not allowed, or has no letter. `source.pointer` is `/name`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "422",
+                     *           "title": "Unprocessable Entity",
+                     *           "detail": "Use only letters, numbers, spaces and these marks: . , & - '",
+                     *           "source": {
+                     *             "pointer": "/name"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    removePhoneNumberOutboundCallerName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The number has no outbound caller name. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     routePhoneNumber: {
         parameters: {
             query?: never;
@@ -21722,6 +22005,31 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description A fault on our side, and our support has been alerted. Usually no email went out, but we
+             *     cannot be sure of it. The error has the code `email_not_confirmed`. **Do not repeat the
+             *     request automatically**: if the first email did go out, your customer gets it twice.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "500",
+                     *           "code": "email_not_confirmed",
+                     *           "title": "Email not confirmed",
+                     *           "detail": "We could not confirm that the email was sent. It may have gone out already. If you send it again, the person can get it twice."
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/vnd.api+json": components["schemas"]["ErrorDocument"];
                 };
             };
@@ -24072,7 +24380,25 @@ export interface operations {
     };
     getVoicemail: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The phone system server to ask first. When you act on a voicemail webhook, send back the
+                 *     `pbxHost` of its `data`, as it is: that server has the change first.
+                 *
+                 *     **You never need it.** With none, or an empty one, we ask the customer's primary server. It
+                 *     chooses which server we ask first, and never what the answer is. A host name that is not one of
+                 *     our servers now is ignored, so an old webhook never makes a request fail.
+                 *
+                 *     A save or a delete runs on the server that has the message, and the list always reads the
+                 *     customer's primary server. So for a moment after a save or a delete with `pbxHost`, the list can
+                 *     still show the message where it was.
+                 *
+                 *     A value that is not one host name is refused with a **400**: letters, digits, `.` and `-`, at
+                 *     most 253 characters, sent once.
+                 * @example core1-west.pbx.example
+                 */
+                pbxHost?: components["parameters"]["VoicemailPbxHost"];
+            };
             header?: never;
             path: {
                 /** @description The PBX subscriber's id. */
@@ -24131,6 +24457,7 @@ export interface operations {
                     "application/vnd.api+json": components["schemas"]["VoicemailDocument"];
                 };
             };
+            400: components["responses"]["BadVoicemailPbxHost"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /**
@@ -24153,7 +24480,25 @@ export interface operations {
     };
     deleteVoicemail: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The phone system server to ask first. When you act on a voicemail webhook, send back the
+                 *     `pbxHost` of its `data`, as it is: that server has the change first.
+                 *
+                 *     **You never need it.** With none, or an empty one, we ask the customer's primary server. It
+                 *     chooses which server we ask first, and never what the answer is. A host name that is not one of
+                 *     our servers now is ignored, so an old webhook never makes a request fail.
+                 *
+                 *     A save or a delete runs on the server that has the message, and the list always reads the
+                 *     customer's primary server. So for a moment after a save or a delete with `pbxHost`, the list can
+                 *     still show the message where it was.
+                 *
+                 *     A value that is not one host name is refused with a **400**: letters, digits, `.` and `-`, at
+                 *     most 253 characters, sent once.
+                 * @example core1-west.pbx.example
+                 */
+                pbxHost?: components["parameters"]["VoicemailPbxHost"];
+            };
             header?: never;
             path: {
                 /** @description The PBX subscriber's id. */
@@ -24176,6 +24521,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadVoicemailPbxHost"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /**
@@ -24197,7 +24543,25 @@ export interface operations {
     };
     getVoicemailTranscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The phone system server to ask first. When you act on a voicemail webhook, send back the
+                 *     `pbxHost` of its `data`, as it is: that server has the change first.
+                 *
+                 *     **You never need it.** With none, or an empty one, we ask the customer's primary server. It
+                 *     chooses which server we ask first, and never what the answer is. A host name that is not one of
+                 *     our servers now is ignored, so an old webhook never makes a request fail.
+                 *
+                 *     A save or a delete runs on the server that has the message, and the list always reads the
+                 *     customer's primary server. So for a moment after a save or a delete with `pbxHost`, the list can
+                 *     still show the message where it was.
+                 *
+                 *     A value that is not one host name is refused with a **400**: letters, digits, `.` and `-`, at
+                 *     most 253 characters, sent once.
+                 * @example core1-west.pbx.example
+                 */
+                pbxHost?: components["parameters"]["VoicemailPbxHost"];
+            };
             header?: never;
             path: {
                 /** @description The PBX subscriber's id. */
@@ -24246,6 +24610,7 @@ export interface operations {
                     "application/vnd.api+json": components["schemas"]["VoicemailTranscriptDocument"];
                 };
             };
+            400: components["responses"]["BadVoicemailPbxHost"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /**
@@ -24269,7 +24634,25 @@ export interface operations {
     };
     saveVoicemail: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The phone system server to ask first. When you act on a voicemail webhook, send back the
+                 *     `pbxHost` of its `data`, as it is: that server has the change first.
+                 *
+                 *     **You never need it.** With none, or an empty one, we ask the customer's primary server. It
+                 *     chooses which server we ask first, and never what the answer is. A host name that is not one of
+                 *     our servers now is ignored, so an old webhook never makes a request fail.
+                 *
+                 *     A save or a delete runs on the server that has the message, and the list always reads the
+                 *     customer's primary server. So for a moment after a save or a delete with `pbxHost`, the list can
+                 *     still show the message where it was.
+                 *
+                 *     A value that is not one host name is refused with a **400**: letters, digits, `.` and `-`, at
+                 *     most 253 characters, sent once.
+                 * @example core1-west.pbx.example
+                 */
+                pbxHost?: components["parameters"]["VoicemailPbxHost"];
+            };
             header?: never;
             path: {
                 /** @description The PBX subscriber's id. */
@@ -24326,6 +24709,7 @@ export interface operations {
                     "application/vnd.api+json": components["schemas"]["VoicemailDocument"];
                 };
             };
+            400: components["responses"]["BadVoicemailPbxHost"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             /**
@@ -24352,6 +24736,16 @@ export interface operations {
                 domain: string;
                 /** @description Part of the signature, minted for you. Do not edit it. */
                 user: string;
+                /**
+                 * @description The state the message was in when the link was made. Part of the signature, minted for you.
+                 *     Do not edit it. A message that changed its state after that still plays.
+                 */
+                state?: string;
+                /**
+                 * @description The phone system server that we read the message on. Part of the signature, minted for you. Do
+                 *     not edit it.
+                 */
+                pbxHost?: string;
                 /** @description Part of the signature, minted for you. Do not edit it. */
                 expires: number;
                 /** @description Part of the signature, minted for you. Do not edit it. */
@@ -25224,7 +25618,8 @@ export interface operations {
                  *       "occurredAt": "2026-12-11T15:30:41+00:00",
                  *       "data": {
                  *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
-                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                 *         "pbxHost": "core1-west.pbx.example"
                  *       }
                  *     }
                  */
@@ -25257,7 +25652,8 @@ export interface operations {
                  *       "occurredAt": "2026-12-11T15:30:12+00:00",
                  *       "data": {
                  *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
-                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                 *         "pbxHost": "core1-west.pbx.example"
                  *       }
                  *     }
                  */
@@ -25290,7 +25686,8 @@ export interface operations {
                  *       "occurredAt": "2026-12-11T16:02:47+00:00",
                  *       "data": {
                  *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
-                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                 *         "pbxHost": "core1-west.pbx.example"
                  *       }
                  *     }
                  */
@@ -25323,7 +25720,8 @@ export interface operations {
                  *       "occurredAt": "2026-12-11T16:05:03+00:00",
                  *       "data": {
                  *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
-                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                 *         "pbxHost": "core1-west.pbx.example"
                  *       }
                  *     }
                  */
@@ -25356,7 +25754,8 @@ export interface operations {
                  *       "occurredAt": "2026-12-13T03:00:41+00:00",
                  *       "data": {
                  *         "subscriberId": "3f2c9a7e-5b1d-5c4e-8a6f-0d9e8c7b6a51",
-                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76"
+                 *         "key": "vm-20261211153012004211-6cc082866aafdc5dee7a480c2d339c76",
+                 *         "pbxHost": "core1-west.pbx.example"
                  *       }
                  *     }
                  */
