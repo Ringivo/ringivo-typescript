@@ -16794,9 +16794,11 @@ components:
         durationSeconds:
           type: [integer, 'null']
           description: |
-            How long the recorded audio runs. A supersede changes this. NULL when the switch did not
-            report a duration for the capture — the recording is still ours to serve, and
-            `byteSize` still describes the bytes.
+            How long the recorded audio runs, in seconds, rounded up. Until we have updated each of
+            our recorders (see the changelog, 2026-12-31), and later when the file does not say its
+            length, it is `endedAt` minus `recordedAt` instead: about 10 seconds more, and about an
+            hour more when the call was cut off. A supersede changes this. NULL when we know neither —
+            the recording is still ours to serve, and `byteSize` still describes the bytes.
         byteSize:
           type: integer
           description: The size of the audio we hold. A supersede or a format conversion changes this.
@@ -22220,9 +22222,12 @@ components:
         duration:
           type: [integer, 'null']
           description: |
-            How long the audio runs, in seconds. NULL when the phone system did not report a
-            duration for the capture — the recording is still ours to serve, and `byteSize` still
-            describes the bytes. Do not read a null as a missing recording.
+            How long the audio runs, in seconds, rounded up. A recording from before we updated our
+            recorders (see the changelog, 2026-12-31), and a later one whose file does not say its
+            length, has the time until the phone system closed the recording instead: about 10 seconds
+            more, and about an hour more when the call was cut off. NULL when we know neither — the
+            recording is still ours to serve, and `byteSize` still describes the bytes. Do not read a
+            null as a missing recording.
         byteSize:
           type: integer
           description: The size of the audio behind `contentUrl`.
