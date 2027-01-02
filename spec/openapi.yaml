@@ -5781,10 +5781,12 @@ paths:
       description: |
         Sets the whole emergency route: send both `entries` and `callerFormat`. A 911 or 933 call
         tries the entries in order. A trunk that refuses or does not answer passes the call to the
-        next entry. `platform` is the platform's emergency carrier, and it is used only when you list
-        it. Each trunk entry must be one of your ACTIVE outbound trunks; while it is listed it can be
-        neither deleted nor made inactive (409 `byot_trunk_in_emergency_route`). A trunk entry sends
-        the caller as `e164` (`+16295550100`) or `digits` (`16295550100`).
+        next entry. `platform` is the platform's emergency carrier, and it is used when you list it.
+        When no entry takes the call, a call from a SIP trunk fails, and a call from a phone system goes
+        to the platform's emergency carrier. Each trunk entry must be one of your ACTIVE outbound
+        trunks; while it is listed it can be neither deleted nor made inactive (409
+        `byot_trunk_in_emergency_route`). A trunk entry sends the caller as `e164` (`+16295550100`) or
+        `digits` (`16295550100`).
       security:
         - bearerAuth: [outbound-routes:write]
       requestBody:
