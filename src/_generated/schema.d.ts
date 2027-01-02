@@ -2753,6 +2753,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/phone-number-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your phone number tags
+         * @description Newest first. A credential issued for one customer gets **403**.
+         */
+        get: operations["listPhoneNumberTags"];
+        put?: never;
+        /**
+         * Create a phone number tag
+         * @description A name and a color, both required. You have one tag of a name: a second one is a **422** on
+         *     `/data/attributes/name`, and the case of the letters does not count (`main line` and
+         *     `Main line` are one name). Blanks at each end of the name are removed, and a run of blanks
+         *     inside it becomes one space. A character that draws nothing is removed too, and a name that shows
+         *     nothing is a **422**.
+         *
+         *     You can have 200 tags, and one more is a **422** on `/data/attributes/name`. The new tag is on no
+         *     number yet. A credential issued for one customer gets **403**.
+         */
+        post: operations["createPhoneNumberTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/phone-number-tags/{phoneNumberTag}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number tag's id. */
+                phoneNumberTag: components["parameters"]["PhoneNumberTagId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one phone number tag
+         * @description To read the numbers that have it, use `GET /v1/phone-numbers?filter[tags][]=<id>`. A tag that is
+         *     not yours answers **404**.
+         */
+        get: operations["getPhoneNumberTag"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a phone number tag
+         * @description The tag comes off every number that has it. Nothing else about those numbers changes. A tag that
+         *     is in use is not refused, and there is no undo.
+         */
+        delete: operations["deletePhoneNumberTag"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a phone number tag
+         * @description Changes the name, the color or both, on every number that has the tag. A member you do not send
+         *     stays as it is. A name that another tag of yours has is a **422** on `/data/attributes/name`, as
+         *     when you create one.
+         */
+        patch: operations["updatePhoneNumberTag"];
+        trace?: never;
+    };
     "/v1/phone-numbers": {
         parameters: {
             query?: never;
@@ -2796,6 +2862,10 @@ export interface paths {
          *     or `null` while the number is in your own pool. Send `include=customer` to get the customer
          *     itself in `included` as well.
          *
+         *     **`relationships.tags.data` names the tags on it:** their identifiers, or an empty list. Send
+         *     `include=tags` to get their names and colors in `included`. Both need `number-tags:read` as well;
+         *     without it the answer has no `tags`.
+         *
          *     A number that is not yours answers **404**.
          */
         get: operations["getPhoneNumber"];
@@ -2808,13 +2878,89 @@ export interface paths {
          * Set or clear your note on a phone number
          * @description `notes` is the one attribute you may change: your own short note on the number, up to 255
          *     characters. Send `null` or an empty string to remove it. Spaces at either end are removed.
-         *     Everything else about a number has its own endpoint (assign, route, release), so naming any
+         *     Everything else about a number has its own endpoint (assign, route, tags, release), so naming any
          *     other attribute with a CHANGED value is a 422; echoing the document back unchanged is fine.
          *
          *     A credential scoped to one customer cannot change a note (**403**). A number that is not
          *     yours answers **404**.
          */
         patch: operations["updatePhoneNumber"];
+        trace?: never;
+    };
+    "/v1/phone-numbers/{phoneNumber}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the tags on a phone number
+         * @description The tags themselves, with their names and colors. A number that is not yours answers **404**, and
+         *     a credential issued for one customer gets **403**.
+         */
+        get: operations["listTagsOfPhoneNumber"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/phone-numbers/{phoneNumber}/relationships/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read which tags are on a phone number
+         * @description The identifiers of the tags only. The same list is `relationships.tags.data` of the number.
+         */
+        get: operations["getPhoneNumberTagIds"];
+        put?: never;
+        /**
+         * Put tags on a phone number
+         * @description Adds the tags you send, and the number keeps the ones it has. A tag that is on the number
+         *     already stays on it, so the same request twice is safe.
+         *
+         *     **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+         *     at it (`source.pointer`, such as `/data/0`). A number can have 20 tags, and a request can name 20:
+         *     one more is a **422** on `/data`. So is a tag that somebody deletes at the same moment.
+         *
+         *     A number that is not yours answers **404**. A credential issued for one customer gets **403**.
+         */
+        post: operations["addTagsToPhoneNumber"];
+        /**
+         * Take tags off a phone number
+         * @description Takes off the tags you send, and the number keeps the others. The tags themselves are not
+         *     deleted. A tag that is not on the number changes nothing, so the same request twice is safe.
+         *
+         *     **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+         *     at it (`source.pointer`, such as `/data/0`). A list of more than 20 is a **422** on `/data`: to take
+         *     every tag off, send an empty list with `PATCH`.
+         */
+        delete: operations["removeTagsFromPhoneNumber"];
+        options?: never;
+        head?: never;
+        /**
+         * Set the tags of a phone number
+         * @description The number has exactly the tags you send: one you leave out comes off. An empty list takes all
+         *     of them off.
+         *
+         *     **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+         *     at it (`source.pointer`, such as `/data/0`). A list of more than 20 is a **422** on `/data`. So is a
+         *     tag that somebody deletes at the same moment.
+         */
+        patch: operations["replaceTagsOfPhoneNumber"];
         trace?: never;
     };
     "/v1/phone-numbers/{phoneNumber}/customer": {
@@ -6530,6 +6676,12 @@ export interface components {
                 customer?: components["schemas"]["RelationshipToOne"];
                 routingTarget?: components["schemas"]["RelationshipToOne"];
                 pbxNumber?: components["schemas"]["RelationshipToOne"];
+                /**
+                 * @description Your tags on this number (`phone-number-tags`), always with their identifiers. A
+                 *     credential without `number-tags:read`, and one issued for one customer, never sees this
+                 *     member.
+                 */
+                tags?: components["schemas"]["RelationshipToMany"];
             };
             links?: components["schemas"]["ResourceLinks"];
             meta?: components["schemas"]["ResourceMeta"];
@@ -6584,16 +6736,105 @@ export interface components {
         };
         PhoneNumberDocumentResponse: {
             data: components["schemas"]["PhoneNumberResource"];
-            /** @description The customer that holds the number, when you sent `include=customer` and one does. */
-            included?: components["schemas"]["CustomerResource"][];
+            /**
+             * @description The customer that holds the number, when you sent `include=customer` and one does, and the tags
+             *     on it, when you sent `include=tags`.
+             */
+            included?: (components["schemas"]["CustomerResource"] | components["schemas"]["PhoneNumberTagResource"])[];
             links?: components["schemas"]["ResourceLinks"];
             meta?: components["schemas"]["DocumentMeta"];
         };
         PhoneNumberCollectionDocument: {
             data: components["schemas"]["PhoneNumberResource"][];
-            /** @description The customers that hold these numbers, when you sent `include=customer`. */
-            included?: components["schemas"]["CustomerResource"][];
+            /**
+             * @description The customers that hold these numbers, when you sent `include=customer`, and the tags on them,
+             *     when you sent `include=tags`.
+             */
+            included?: (components["schemas"]["CustomerResource"] | components["schemas"]["PhoneNumberTagResource"])[];
             links?: components["schemas"]["CollectionLinks"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        PhoneNumberTagResource: {
+            /** @enum {string} */
+            type: "phone-number-tags";
+            /** Format: uuid */
+            id: string;
+            attributes: {
+                name: components["schemas"]["PhoneNumberTagName"];
+                color: components["schemas"]["PhoneNumberTagColor"];
+                /** Format: date-time */
+                readonly createdAt?: string;
+                /** Format: date-time */
+                readonly updatedAt?: string;
+            };
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        /**
+         * @description What the tag says, with spaces if you like. No two of your tags have the same name, and the case
+         *     of the letters does not count. Characters that draw nothing are removed.
+         * @example Main line
+         */
+        PhoneNumberTagName: string;
+        /**
+         * @description The color of the tag, as `#` and six hexadecimal digits. It is stored in small letters.
+         * @example #2563eb
+         */
+        PhoneNumberTagColor: string;
+        PhoneNumberTagDocumentResponse: {
+            data: components["schemas"]["PhoneNumberTagResource"];
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        PhoneNumberTagCollectionDocument: {
+            data: components["schemas"]["PhoneNumberTagResource"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        PhoneNumberTagCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "phone-number-tags";
+                attributes: {
+                    name: components["schemas"]["PhoneNumberTagName"];
+                    color: components["schemas"]["PhoneNumberTagColor"];
+                };
+            };
+        };
+        PhoneNumberTagUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "phone-number-tags";
+                /** Format: uuid */
+                id: string;
+                /**
+                 * @description `createdAt` and `updatedAt` may be echoed back with their current values, and are a 422 with
+                 *     different ones.
+                 */
+                attributes?: {
+                    name?: components["schemas"]["PhoneNumberTagName"];
+                    color?: components["schemas"]["PhoneNumberTagColor"];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        PhoneNumberTagIdentifiersRequest: {
+            data: {
+                /** @enum {string} */
+                type: "phone-number-tags";
+                /** Format: uuid */
+                id: string;
+            }[];
+        };
+        PhoneNumberTagIdentifiersDocument: {
+            data: {
+                /** @enum {string} */
+                type: "phone-number-tags";
+                /** Format: uuid */
+                id: string;
+            }[];
+            links?: components["schemas"]["ResourceLinks"];
             meta?: components["schemas"]["DocumentMeta"];
         };
         /**
@@ -12177,9 +12418,14 @@ export interface components {
         HostedMessagingOrderId: string;
         /**
          * @description `customer` side-loads the customer that holds each number, and fills
-         *     `relationships.customer.data` (`null` for a number in your own pool).
+         *     `relationships.customer.data` (`null` for a number in your own pool). `tags` side-loads the
+         *     tags on each number, for a credential that also has `number-tags:read`. Send both with a comma:
+         *     `include=customer,tags`.
+         * @example customer,tags
          */
-        PhoneNumberInclude: "customer";
+        PhoneNumberInclude: string;
+        /** @description The phone number tag's id. */
+        PhoneNumberTagId: string;
         /** @description The phone number's id. */
         PhoneNumberId: string;
         /** @description The tenant's id. Only the credential's own tenant resolves; any other id is a 404. */
@@ -19720,6 +19966,208 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    listPhoneNumberTags: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description Sortable fields: `createdAt`, `id`. Prefix with `-` to reverse. The default is
+                 *     `-createdAt,-id`, newest first. Any other field is refused with a 400.
+                 *
+                 *     The whitelist is short by design. A sortable field is a component of the cursor key, so it
+                 *     must be indexed — or the walk re-sorts the whole set on every page — and immutable, or the
+                 *     boundary moves under a walker and a row is served twice or skipped.
+                 * @example -createdAt
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The tag with this name. The case of the letters does not count: `main line` finds
+                 *     `Main line`.
+                 * @example Main line
+                 */
+                "filter[name]"?: string;
+                /**
+                 * @description One or more tag ids. Repeat the parameter once per id:
+                 *     `filter[id][]=<first>&filter[id][]=<second>`. Sent without the brackets it is refused
+                 *     with a 400.
+                 */
+                "filter[id][]"?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of your tags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createPhoneNumberTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "phone-number-tags",
+                 *         "attributes": {
+                 *           "name": "Main line",
+                 *           "color": "#2563eb"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberTagCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The tag as stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getPhoneNumberTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number tag's id. */
+                phoneNumberTag: components["parameters"]["PhoneNumberTagId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tag. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deletePhoneNumberTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number tag's id. */
+                phoneNumberTag: components["parameters"]["PhoneNumberTagId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    updatePhoneNumberTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number tag's id. */
+                phoneNumberTag: components["parameters"]["PhoneNumberTagId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "phone-number-tags",
+                 *         "id": "0198c4a1-9a10-7c21-8d32-4e5f60718293",
+                 *         "attributes": {
+                 *           "color": "#16a34a"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberTagUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The tag as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
     listPhoneNumbers: {
         parameters: {
             query?: {
@@ -19764,8 +20212,19 @@ export interface operations {
                  */
                 "filter[id][]"?: string[];
                 /**
+                 * @description One or more tag ids (`phone-number-tags`): the numbers that have at least one of these tags.
+                 *     Repeat the parameter once per id: `filter[tags][]=<first>&filter[tags][]=<second>`. Sent
+                 *     without the brackets it is refused with a 400. The id of a tag that does not exist matches
+                 *     no number. A credential without `number-tags:read`, and one issued for one customer, gets
+                 *     **403**.
+                 */
+                "filter[tags][]"?: string[];
+                /**
                  * @description `customer` side-loads the customer that holds each number, and fills
-                 *     `relationships.customer.data` (`null` for a number in your own pool).
+                 *     `relationships.customer.data` (`null` for a number in your own pool). `tags` side-loads the
+                 *     tags on each number, for a credential that also has `number-tags:read`. Send both with a comma:
+                 *     `include=customer,tags`.
+                 * @example customer,tags
                  */
                 include?: components["parameters"]["PhoneNumberInclude"];
             };
@@ -19795,7 +20254,10 @@ export interface operations {
             query?: {
                 /**
                  * @description `customer` side-loads the customer that holds each number, and fills
-                 *     `relationships.customer.data` (`null` for a number in your own pool).
+                 *     `relationships.customer.data` (`null` for a number in your own pool). `tags` side-loads the
+                 *     tags on each number, for a credential that also has `number-tags:read`. Send both with a comma:
+                 *     `include=customer,tags`.
+                 * @example customer,tags
                  */
                 include?: components["parameters"]["PhoneNumberInclude"];
             };
@@ -19857,6 +20319,209 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.api+json": components["schemas"]["PhoneNumberDocumentResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    listTagsOfPhoneNumber: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+            };
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags on the number. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    getPhoneNumberTagIds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The identifiers of the tags on the number. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    addTagsToPhoneNumber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": [
+                 *         {
+                 *           "type": "phone-number-tags",
+                 *           "id": "0198c4a1-9a10-7c21-8d32-4e5f60718293"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersRequest"];
+            };
+        };
+        responses: {
+            /** @description The identifiers of all the tags that the number has now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    removeTagsFromPhoneNumber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": [
+                 *         {
+                 *           "type": "phone-number-tags",
+                 *           "id": "0198c4a1-9a10-7c21-8d32-4e5f60718293"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersRequest"];
+            };
+        };
+        responses: {
+            /** @description The identifiers of all the tags that the number has now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    replaceTagsOfPhoneNumber: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The phone number's id. */
+                phoneNumber: components["parameters"]["PhoneNumberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": [
+                 *         {
+                 *           "type": "phone-number-tags",
+                 *           "id": "0198c4a1-9a10-7c21-8d32-4e5f60718293"
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersRequest"];
+            };
+        };
+        responses: {
+            /** @description The identifiers of all the tags that the number has now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PhoneNumberTagIdentifiersDocument"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
