@@ -4,11 +4,11 @@
 
 - **The shared contacts of a customer: `client.pbx.contacts`.** `list()`, `get()`,
   `create()`, `update()` and `delete()` work on the names that the phone apps of
-  a customer's users show for a number. `list({ phoneNumber })` finds who a
+  a customer's users show for a number. `list({ number })` finds who a
   number belongs to, and `search` matches a part of the name or email address.
-  A write resolves to the contact as the phone system holds it. `create()` is
-  sent once: after no answer or a 503 `contacts_unavailable`, call it again and
-  read a `ConflictError` `contact_exists` as "the first one added it". Need
+  A write resolves to the contact as the phone system holds it. `create()`
+  sends an `Idempotency-Key`, yours or a fresh UUID, and the same one on every
+  resend, so a lost answer adds no second contact. Need
   `pbx-contacts:read` or `pbx-contacts:write`, on any credential. New types
   `PbxContact`, `PbxContactPage`, `PbxContactFields`, `CreatePbxContactOptions`,
   `UpdatePbxContactOptions` and `ListPbxContactsOptions`. Migration: none.

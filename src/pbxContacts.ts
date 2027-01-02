@@ -21,14 +21,17 @@
  * once.
  *
  * -- WHAT IS RESENT --------------------------------------------------------
- * `create()` is sent ONCE, because the API takes no `Idempotency-Key` on it.
- * When you get no answer, or an `InternalServerError` with `code`
- * `contacts_unavailable`, call it again: if the first one did add the contact,
- * the second one is a `ConflictError` `contact_exists`, and the contact is not
- * added twice.
+ * Every call is resent after a lost answer, a 429 or a 5xx. A `create()` sends an
+ * `Idempotency-Key`, one per call, so its resend gets the contact that the
+ * first one added and adds no second one. To repeat a whole `create()` of your
+ * own, for example from a queued job, pass your own `idempotencyKey` and keep
+ * it with the job.
  *
- * `update()`, `delete()` and the reads are resent like every PATCH, DELETE and
- * GET. A `delete()` whose answer was lost did delete the contact, and its
+ * A 503 `phone_system_unavailable` changed nothing. After a 504
+ * `destination_not_confirmed` nobody knows yet whether the change was applied:
+ * send the same call again, a `create()` with the same key.
+ *
+ * A `delete()` whose answer was lost did delete the contact, and its
  * resend answers 404: read a `NotFoundError` after a resend as "already
  * deleted".
  *
@@ -67,7 +70,7 @@ export interface ListPbxContactsOptions {
    * in E.164. The whole number is matched. A value with fewer than 7 or more
    * than 15 digits is refused with a 400.
    */
-  phoneNumber?: string;
+  number?: string;
   /**
    * `lastName` and `firstName`, one or both (`"lastName,firstName"`, the
    * default), each reversed with a leading `-`. A cursor belongs to the order
@@ -86,7 +89,7 @@ export interface ListPbxContactsOptions {
  * The fields of a contact that you set. `null` and `""` both mean "not set".
  *
  * A number is E.164 with its `+` (`+15105550119`). A contact has a first name
- * or a last name.
+ * or a last name. A name and an email address take no `<` or `>`.
  */
 export interface PbxContactFields {
   /** Up to 64 characters, one line. */
@@ -105,6 +108,14 @@ export interface PbxContactFields {
 export interface CreatePbxContactOptions extends PbxContactFields {
   /** The customer whose list gets the contact. */
   customer: string;
+  /**
+   * Your key for this create, sent as the `Idempotency-Key` header: 1 to 255
+   * printable ASCII characters, such as the contact's id in your own system.
+   * **A fresh UUID is made when you pass none.** The same key with other values
+   * is an `UnprocessableEntityError` `idempotency_key_reused`, and so is a key
+   * whose contact was changed since.
+   */
+  idempotencyKey?: string;
 }
 
 /** What `pbx.contacts.update()` accepts: a field left off does not change, and `null` clears it. */
@@ -117,7 +128,7 @@ export class PbxContacts {
   /**
    * One page of shared contacts, by last name and then first name.
    *
-   * `phoneNumber` answers "who is this?" for a number. The list follows the
+   * `number` answers "who is this?" for a number. The list follows the
    * phone system a few seconds behind, so a contact that was added a moment
    * ago can be missing.
    *
@@ -136,7 +147,7 @@ export class PbxContacts {
           sort: options.sort,
           "filter[customer]": options.customer,
           "filter[search]": options.search,
-          "filter[phoneNumber]": options.phoneNumber,
+          "filter[number]": options.number,
         };
         const { data } = await transportOf(this.client)["/v1/pbx/contacts"].GET({
           ...callOptions(this.client, requestOptions),
@@ -169,9 +180,8 @@ export class PbxContacts {
    * A `ConflictError` `contact_exists` means the customer already has a contact
    * with the same names, numbers and email address, and
    * `customer_has_no_phone_system` that there is no list to add to. A customer
-   * that is not yours answers 404. **Sent once, never resent:** after no answer
-   * or a 503 `contacts_unavailable`, call it again and read `contact_exists`
-   * as "the first one added it".
+   * that is not yours answers 404. Sends an `Idempotency-Key` (yours, or a fresh
+   * UUID) and the same one on every resend.
    *
    * Needs `pbx-contacts:write`.
    */
@@ -188,6 +198,8 @@ export class PbxContacts {
     const { data } = await transportOf(this.client)["/v1/pbx/contacts"].POST({
       ...callOptions(this.client, requestOptions),
       headers: { "Content-Type": JSONAPI_MEDIA_TYPE },
+      // MADE HERE, ONCE PER CALL: every resend carries the same key.
+      params: { header: { "Idempotency-Key": options.idempotencyKey ?? globalThis.crypto.randomUUID() } },
       body,
     });
     return pbxContactFromResource(dataObject(data));
@@ -198,8 +210,7 @@ export class PbxContacts {
    * one. The customer cannot change. Resolves to the contact as the phone
    * system holds it after the change.
    *
-   * A contact that was deleted answers 404 at once. Resent like every PATCH,
-   * also after the 503 `contacts_unavailable`.
+   * A contact that was deleted answers 404 at once. Resent like every PATCH.
    *
    * Needs `pbx-contacts:write`.
    */

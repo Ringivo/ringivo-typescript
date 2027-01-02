@@ -701,9 +701,9 @@ tags:
       either, and then reaches the list of that customer only.
 
       **A write is done when it answers.** A **201**, **200** or **204** means that the phone system
-      has the change. A **503** `contacts_unavailable` means that it did not confirm it; send the same
-      request again, which is always safe. A read comes from our copy of the phone system, which
-      follows a few seconds later.
+      has the change. A **503** `phone_system_unavailable` means that nothing changed: send the same
+      request again. A **504** `destination_not_confirmed` means that nobody knows whether the change
+      was applied. A read comes from our copy of the phone system, which follows a few seconds later.
 
       **The apps read the whole list when they start**, so a very long list makes them slow. The
       iPhone app keeps about the first 10,000 contacts, by last name.
@@ -5797,10 +5797,12 @@ paths:
       description: |
         Sets the whole emergency route: send both `entries` and `callerFormat`. A 911 or 933 call
         tries the entries in order. A trunk that refuses or does not answer passes the call to the
-        next entry. `platform` is the platform's emergency carrier, and it is used only when you list
-        it. Each trunk entry must be one of your ACTIVE outbound trunks; while it is listed it can be
-        neither deleted nor made inactive (409 `byot_trunk_in_emergency_route`). A trunk entry sends
-        the caller as `e164` (`+16295550100`) or `digits` (`16295550100`).
+        next entry. `platform` is the platform's emergency carrier, and it is used when you list it.
+        When no entry takes the call, a call from a SIP trunk fails, and a call from a phone system goes
+        to the platform's emergency carrier. Each trunk entry must be one of your ACTIVE outbound
+        trunks; while it is listed it can be neither deleted nor made inactive (409
+        `byot_trunk_in_emergency_route`). A trunk entry sends the caller as `e164` (`+16295550100`) or
+        `digits` (`16295550100`).
       security:
         - bearerAuth: [outbound-routes:write]
       requestBody:
@@ -11782,7 +11784,7 @@ paths:
         The shared contacts of your customers, by last name. Send `filter[customer]` for the list of
         one customer. A contact that one user keeps for itself is not listed.
 
-        To find who a number belongs to, send `filter[phoneNumber]`.
+        To find who a number belongs to, send `filter[number]`.
 
         **The list follows the phone system a few seconds behind.** So a contact that was added a
         moment ago can be missing here, and one that was deleted can still be here.
@@ -11817,13 +11819,15 @@ paths:
             as one text with a blank between them, so `ada love` finds Ada Lovelace.
           schema: { type: string }
           example: ada love
-        - name: filter[phoneNumber]
+        - name: filter[number]
           in: query
           required: false
           description: |
             The contacts with this number as their work, mobile, home or fax number. Send E.164, with
-            the `+` written `%2B`. The whole number is matched, also when the phone system holds it in
-            another form. A value with fewer than 7 or more than 15 digits is refused with a **400**.
+            the `+` written `%2B`. The whole number is matched. It is also found when somebody typed it
+            into the phone system with punctuation or with no `+`, and a `+1` number with no `1`. A
+            number of another country is found only when the phone system has it with its country
+            code. A value with fewer than 7 or more than 15 digits is refused with a **400**.
           schema: { type: string }
           example: '+15105550119'
       responses:
@@ -11874,15 +11878,40 @@ paths:
 
         Send a first name or a last name, and each number in E.164.
 
-        **No `Idempotency-Key`.** When you do not get an answer, or get a **503**, send the same
-        request again. If the first one did add the contact, the second one answers **409**
-        `contact_exists`, and the contact is not added twice. Two contacts are the same when every
-        name, every number and the email address are the same; capital and small letters do not count.
+        **Send an `Idempotency-Key` to make a repeat safe.** It is optional. If you did not get the
+        answer, send the same request with the same key: you get a **201** with the contact that the
+        first one added, marked `Idempotent-Replay: true`, and no second contact is added.
+
+        - **The same key with different values** is a **422** `idempotency_key_reused`; nothing is
+          added. Use a new key for a new contact.
+        - **The same key while the first request still runs** waits up to 15 seconds, then answers
+          **409** `idempotency_key_in_use` with `Retry-After`. Retry with the SAME key.
+        - **Scope and retention:** a key belongs to the customer that the contact is added to. It is
+          remembered as long as the contact has the values that it was added with: after you change
+          the contact, the key answers `idempotency_key_reused`, and after you delete it, the key adds
+          it again.
+
+        **With no key,** a repeat of a request that did add the contact answers **409**
+        `contact_exists`, which does not name the contact. A repeat that comes before the phone system
+        has the first one can add the contact twice.
+
+        **The phone system refuses a second contact that is the same** (`contact_exists`): every name,
+        every number and the email address. Capital and small letters do not count.
 
         A credential issued for one customer may add contacts for that customer only. A customer that
         is not yours answers **404**.
       security:
         - bearerAuth: [pbx-contacts:write]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            Your own key for this contact: 1 to 255 printable ASCII characters, such as a UUID or the
+            contact's id in your own system. The same key and values return the contact that was added
+            first; different values on a used key are refused.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+          example: clinic-7-contact-8812
       requestBody:
         required: true
         content:
@@ -11905,6 +11934,12 @@ paths:
       responses:
         '201':
           description: The contact, as the phone system holds it.
+          headers:
+            Idempotent-Replay:
+              description: |
+                Present, with the value `true`, only when an earlier request with the same
+                `Idempotency-Key` had added the contact. Absent on a new contact.
+              schema: { type: string, enum: ['true'] }
           content:
             application/vnd.api+json:
               schema:
@@ -11927,6 +11962,15 @@ paths:
                       data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
                   links:
                     self: https://api.example.com/v1/pbx/contacts/9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+        '400':
+          description: |
+            The `Idempotency-Key` is not 1 to 255 printable ASCII characters
+            (`code: idempotency_key_invalid`); `source.header` names it. Or the credential reaches no
+            customer with a phone system. Nothing was added.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -11940,7 +11984,13 @@ paths:
         '409':
           description: |
             The customer already has this contact (`code: contact_exists`), or the customer has no
-            phone system (`code: customer_has_no_phone_system`). Nothing was added.
+            phone system (`code: customer_has_no_phone_system`). Nothing was added. Or the first
+            request with this `Idempotency-Key` still runs after a 15-second wait
+            (`code: idempotency_key_in_use`): retry after `Retry-After` seconds with the same key.
+          headers:
+            Retry-After:
+              description: Sent with `idempotency_key_in_use` only. Seconds to wait before the retry.
+              schema: { type: integer }
           content:
             application/vnd.api+json:
               schema:
@@ -11952,11 +12002,22 @@ paths:
                     title: Contact exists
                     detail: This customer already has a contact with the same names, numbers and email address.
         '422':
-          $ref: '#/components/responses/UnprocessableDocument'
+          description: |
+            A value is refused, and `source.pointer` names it. Or the contact that was added with this
+            `Idempotency-Key` does not have these values (`code: idempotency_key_reused`). Nothing was
+            added.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ContactWriteRefused'
         '503':
-          $ref: '#/components/responses/ContactsUnavailable'
+          $ref: '#/components/responses/ContactNotChanged'
+        '504':
+          $ref: '#/components/responses/ContactNotConfirmed'
   /v1/pbx/contacts/{contact}:
     parameters:
       - $ref: '#/components/parameters/PbxContactId'
@@ -12021,18 +12082,30 @@ paths:
             application/vnd.api+json:
               schema:
                 $ref: '#/components/schemas/PbxContactDocumentResponse'
+        '400':
+          $ref: '#/components/responses/NoPhoneSystemReached'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The `id` in the document is not the id in the path. Nothing changed.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
         '422':
           $ref: '#/components/responses/UnprocessableDocument'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ContactWriteRefused'
         '503':
-          $ref: '#/components/responses/ContactsUnavailable'
+          $ref: '#/components/responses/ContactNotChanged'
+        '504':
+          $ref: '#/components/responses/ContactNotConfirmed'
     delete:
       tags: [PBX contacts]
       operationId: deletePbxContact
@@ -12045,6 +12118,8 @@ paths:
       responses:
         '204':
           description: Deleted. No body.
+        '400':
+          $ref: '#/components/responses/NoPhoneSystemReached'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -12053,8 +12128,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/ContactWriteRefused'
         '503':
-          $ref: '#/components/responses/ContactsUnavailable'
+          $ref: '#/components/responses/ContactNotChanged'
+        '504':
+          $ref: '#/components/responses/ContactNotConfirmed'
   /v1/pbx/call-records:
     get:
       tags: [Call records]
@@ -14902,12 +14981,17 @@ components:
         application/vnd.api+json:
           schema:
             $ref: '#/components/schemas/ErrorDocument'
-    ContactsUnavailable:
+    NoPhoneSystemReached:
+      description: The credential reaches no customer with a phone system, so there is no list to change.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+    ContactNotChanged:
       description: |
-        The phone system did not answer, or did not confirm the write (`code: contacts_unavailable`).
-        Nothing is wrong with the request: send it again after `Retry-After` seconds. That is always
-        safe. If the first request did its work after all, a create then answers **409**
-        `contact_exists`, a change **200** and a delete **404**.
+        The phone system did not answer, and no part of the request reached it
+        (`code: phone_system_unavailable`). Nothing changed. Send the same request again after
+        `Retry-After` seconds.
       headers:
         Retry-After:
           description: Seconds to wait before you send the request again.
@@ -14919,9 +15003,35 @@ components:
           example:
             errors:
               - status: '503'
-                code: contacts_unavailable
-                title: Contact change not confirmed
-                detail: The phone system did not confirm the change. Send the request again.
+                code: phone_system_unavailable
+                title: Nothing changed
+                detail: The phone system did not answer, so nothing changed. Send the same request again.
+    ContactNotConfirmed:
+      description: |
+        The phone system got the request and did not confirm it (`code: destination_not_confirmed`), so
+        it is not known whether the change was applied. A change, a delete and a create with an
+        `Idempotency-Key` can be sent again at once: a delete then answers **404** when the contact is
+        gone. After a create with no key, read the customer's contacts in a minute before you send it
+        again.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '504'
+                code: destination_not_confirmed
+                title: Change not confirmed
+                detail: The phone system did not confirm the change, so we do not know whether it was applied. Send the same request again.
+    ContactWriteRefused:
+      description: |
+        The phone system refused the request for a reason that is not yours (`code: internal_error`).
+        Nothing changed, and we get a report of it. Do not repeat the request automatically: it is
+        refused again until we repair the fault.
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
     BadVoicemailPbxHost:
       description: |
         `pbxHost` is not one host name: it has a character other than a letter, a digit, `.` or `-`, is
@@ -15500,7 +15610,6 @@ components:
         - destination_not_confirmed
         - number_is_trunk_caller_id
         - contact_exists
-        - contacts_unavailable
         - customer_has_no_phone_system
     ErrorDocument:
       type: object
@@ -22204,9 +22313,9 @@ components:
         The fields a client sets. `null`, an empty text and a field that is not sent are all "not
         set" on a create; on a change, a field that is not sent stays as it is.
       properties:
-        firstName: { type: [string, 'null'], maxLength: 64, description: 'One line of text. A contact has a first name or a last name.' }
-        lastName: { type: [string, 'null'], maxLength: 64, description: 'One line of text.' }
-        email: { type: [string, 'null'], maxLength: 128, description: 'An email address, in ASCII.' }
+        firstName: { type: [string, 'null'], maxLength: 64, description: 'One line of text with no `<` or `>`. A contact has a first name or a last name.' }
+        lastName: { type: [string, 'null'], maxLength: 64, description: 'One line of text with no `<` or `>`.' }
+        email: { type: [string, 'null'], maxLength: 128, description: 'An email address, in ASCII, with no quoted part.' }
         workNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550119' }
         mobileNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550142' }
         homeNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550143' }

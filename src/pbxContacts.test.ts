@@ -1,15 +1,15 @@
 /**
  * Shared contacts on the WIRE. Worth pinning: the create names its customer as
- * a RELATIONSHIP and only the fields the caller named, and it is sent once
- * against a 503; the update is a sparse PATCH whose `null` is sent and whose
- * left-off fields are not, and it is resent after a 503; a number filter keeps
+ * a RELATIONSHIP and only the fields the caller named, and its resend after a
+ * 504 carries the same Idempotency-Key; the update is a sparse PATCH whose `null` is sent and whose
+ * left-off fields are not, and it is resent too; a number filter keeps
  * its plus sign through the query string.
  */
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Calls, mockServer } from "../tests/msw.js";
-import { ConflictError, InternalServerError, Ringivo } from "./index.js";
+import { ConflictError, Ringivo } from "./index.js";
 
 const BASE_URL = "https://api.yourprovider.example";
 const CONTACT_ID = "9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b";
@@ -55,11 +55,11 @@ function resource(attributes: object = {}): object {
   };
 }
 
-/** The 503 of a write that the phone system did not confirm, with no wait before a resend. */
+/** The answer to a write that the phone system did not confirm, with no wait before a resend. */
 function notConfirmed(): HttpResponse<string> {
   return new HttpResponse(
-    JSON.stringify({ errors: [{ status: "503", code: "contacts_unavailable", title: "Contact change not confirmed" }] }),
-    { status: 503, headers: { "Content-Type": JSONAPI, "Retry-After": "0" } },
+    JSON.stringify({ errors: [{ status: "504", code: "destination_not_confirmed", title: "Not confirmed" }] }),
+    { status: 504, headers: { "Content-Type": JSONAPI, "Retry-After": "0" } },
   );
 }
 
@@ -104,22 +104,44 @@ describe("pbx.contacts", () => {
     expect(raw).toEqual(resource());
   });
 
-  it("sends a create once, never again on a 503", async () => {
+  it("resends a create after a 504 with the key of the first request, and makes a new key for the next create", async () => {
     const calls = new Calls();
     server.use(
       http.post(`${BASE_URL}/v1/pbx/contacts`, async ({ request }) => {
         await calls.record(request);
-        return notConfirmed();
+        return calls.count === 1 ? notConfirmed() : HttpResponse.json({ data: resource() }, { status: 201 });
       }),
     );
 
-    const error = await client()
-      .pbx.contacts.create({ customer: CUSTOMER_ID, lastName: "Lovelace" })
-      .catch((caught: unknown) => caught);
+    const ringivo = client();
+    const contact = await ringivo.pbx.contacts.create({ customer: CUSTOMER_ID, lastName: "Lovelace" });
+    await ringivo.pbx.contacts.create({ customer: CUSTOMER_ID, lastName: "Hopper" });
 
-    expect(error).toBeInstanceOf(InternalServerError);
-    expect((error as InternalServerError).code).toBe("contacts_unavailable");
-    expect(calls.count).toBe(1);
+    expect(contact.id).toBe(CONTACT_ID);
+    expect(calls.count).toBe(3);
+    const keys = [0, 1, 2].map((n) => calls.at(n).request.headers.get("Idempotency-Key"));
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("sends the caller's own key as a header, and not in the document", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${BASE_URL}/v1/pbx/contacts`, async ({ request }) => {
+        await calls.record(request);
+        return HttpResponse.json({ data: resource() }, { status: 201 });
+      }),
+    );
+
+    await client().pbx.contacts.create({
+      customer: CUSTOMER_ID,
+      lastName: "Lovelace",
+      idempotencyKey: "clinic-7-contact-8812",
+    });
+
+    expect(calls.last.request.headers.get("Idempotency-Key")).toBe("clinic-7-contact-8812");
+    expect(calls.last.body).not.toContain("clinic-7-contact-8812");
   });
 
   it("surfaces a contact that is already there as a ConflictError with its code", async () => {
@@ -140,7 +162,7 @@ describe("pbx.contacts", () => {
     expect((error as ConflictError).code).toBe("contact_exists");
   });
 
-  it("updates with a sparse PATCH that keeps a null, and resends it after a 503", async () => {
+  it("updates with a sparse PATCH that keeps a null, and resends it after a 504", async () => {
     const calls = new Calls();
     server.use(
       http.patch(`${BASE_URL}/v1/pbx/contacts/${CONTACT_ID}`, async ({ request }) => {
@@ -181,7 +203,7 @@ describe("pbx.contacts", () => {
     for await (const contact of client().pbx.contacts.list({
       customer: CUSTOMER_ID,
       search: "ada love",
-      phoneNumber: "+15105550119",
+      number: "+15105550119",
       sort: "-lastName",
       pageSize: 1,
     })) {
@@ -192,12 +214,12 @@ describe("pbx.contacts", () => {
     expect(Object.fromEntries(calls.at(0).url.searchParams)).toEqual({
       "filter[customer]": CUSTOMER_ID,
       "filter[search]": "ada love",
-      "filter[phoneNumber]": "+15105550119",
+      "filter[number]": "+15105550119",
       sort: "-lastName",
       "page[size]": "1",
     });
     expect(calls.at(1).url.searchParams.get("page[after]")).toBe("c2");
-    expect(calls.at(1).url.searchParams.get("filter[phoneNumber]")).toBe("+15105550119");
+    expect(calls.at(1).url.searchParams.get("filter[number]")).toBe("+15105550119");
   });
 
   it("reads and deletes one by its id", async () => {
