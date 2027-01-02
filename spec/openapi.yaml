@@ -3398,7 +3398,8 @@ paths:
         anything else; there is no way to read it back.
 
         The URL must be `https` with a public host — plain http, credentials in the URL, a private
-        address literal and a non-http scheme are each refused at registration. A hostname that
+        address literal, a host that is no valid name or address (write an international name in
+        its `xn--` form) and a non-http scheme are each refused at registration. A hostname that
         does not resolve yet is accepted on purpose, so you can register before publishing DNS.
 
         `events` is the list you want, and **it must name at least one event type** — an omitted
