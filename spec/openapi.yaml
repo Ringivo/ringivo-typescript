@@ -690,12 +690,28 @@ tags:
       The registrations your customers' phones have made. A row exists because something sent a SIP
       REGISTER and disappears when nothing does, so `registered` is derived from the expiry rather
       than stored.
+  - name: PBX contacts
+    description: |
+      The shared contacts of a customer's phone system: one list for each customer, which every user
+      of that customer sees in the mobile app and the web phone. A call from a number on the list
+      shows the contact's name.
+
+      **You can read, add, change and delete.** Scope `pbx-contacts:read` to read, and
+      `pbx-contacts:write` (which includes the read) to write. A credential for one customer can hold
+      either, and then reaches the list of that customer only.
+
+      **A write is done when it answers.** A **201**, **200** or **204** means that the phone system
+      has the change. A **503** `contacts_unavailable` means that it did not confirm it; send the same
+      request again, which is always safe. A read comes from our copy of the phone system, which
+      follows a few seconds later.
+
+      **The apps read the whole list when they start**, so a very long list makes them slow. The
+      iPhone app keeps about the first 10,000 contacts, by last name.
   - name: PBX calls
     description: |
       Click-to-dial: ask one of your customers' PBX subscribers to call a number, from their own phone.
 
-      **This is one of the two writes on `/v1/pbx/`** (the other asks for a transcript), it needs its
-      own scope (`pbx-calls:write`), and the read scopes do not imply it — the act has a cost and a caller ID attached. It answers **202**,
+      **It needs its own scope** (`pbx-calls:write`), and the read scopes do not imply it — the act has a cost and a caller ID attached. It answers **202**,
       never 201: the phone system takes the command onto its own bus and the call has not happened
       yet, which is why `status` reports the REQUEST's state, not the call's. Once the call ends, find
       its records by sending its `id` as `filter[callId]` on `/v1/pbx/call-records`.
@@ -11757,6 +11773,288 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /v1/pbx/contacts:
+    get:
+      tags: [PBX contacts]
+      operationId: listPbxContacts
+      summary: List shared contacts
+      description: |
+        The shared contacts of your customers, by last name. Send `filter[customer]` for the list of
+        one customer. A contact that one user keeps for itself is not listed.
+
+        To find who a number belongs to, send `filter[phoneNumber]`.
+
+        **The list follows the phone system a few seconds behind.** So a contact that was added a
+        moment ago can be missing here, and one that was deleted can still be here.
+
+        A credential that reaches no customer with a phone system is refused with a **400**, and not
+        given an empty page.
+      security:
+        - bearerAuth: [pbx-contacts:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - name: sort
+          in: query
+          required: false
+          description: |
+            `lastName` and `firstName`, one or both, each reversible with a leading `-`. The default is
+            `lastName,firstName`. A contact with no last name comes first, and capital letters come
+            before small ones. Any other field is refused with a **400**.
+          schema: { type: string }
+          example: lastName,firstName
+        - name: filter[customer]
+          in: query
+          required: false
+          description: The contacts of this customer (its `id` in `/v1/customers`). The id is matched in any case.
+          schema: { type: string, format: uuid }
+        - name: filter[search]
+          in: query
+          required: false
+          description: |
+            A part of the name or of the email address, in any case. First and last name are matched
+            as one text with a blank between them, so `ada love` finds Ada Lovelace.
+          schema: { type: string }
+          example: ada love
+        - name: filter[phoneNumber]
+          in: query
+          required: false
+          description: |
+            The contacts with this number as their work, mobile, home or fax number. Send E.164, with
+            the `+` written `%2B`. The whole number is matched, also when the phone system holds it in
+            another form. A value with fewer than 7 or more than 15 digits is refused with a **400**.
+          schema: { type: string }
+          example: '+15105550119'
+      responses:
+        '200':
+          description: A page of shared contacts.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PbxContactCollectionDocument'
+              example:
+                data:
+                  - type: contacts
+                    id: 9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+                    attributes:
+                      firstName: Ada
+                      lastName: Lovelace
+                      email: ada@example.com
+                      workNumber: '+15105550119'
+                      mobileNumber: null
+                      homeNumber: null
+                      faxNumber: null
+                      updatedAt: '2027-01-02T08:00:05Z'
+                    relationships:
+                      customer:
+                        data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                    links:
+                      self: https://api.example.com/v1/pbx/contacts/9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+                meta:
+                  page:
+                    size: 25
+                    nextCursor: null
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [PBX contacts]
+      operationId: createPbxContact
+      summary: Add a shared contact
+      description: |
+        Adds one contact to the list of one customer. It answers **201** when the phone system has
+        the contact, so it can be changed or deleted at once. Each user's phone app shows it the next
+        time it reads the list.
+
+        Send a first name or a last name, and each number in E.164.
+
+        **No `Idempotency-Key`.** When you do not get an answer, or get a **503**, send the same
+        request again. If the first one did add the contact, the second one answers **409**
+        `contact_exists`, and the contact is not added twice. Two contacts are the same when every
+        name, every number and the email address are the same; capital and small letters do not count.
+
+        A credential issued for one customer may add contacts for that customer only. A customer that
+        is not yours answers **404**.
+      security:
+        - bearerAuth: [pbx-contacts:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PbxContactCreateRequest'
+            example:
+              data:
+                type: contacts
+                attributes:
+                  firstName: Ada
+                  lastName: Lovelace
+                  email: ada@example.com
+                  workNumber: '+15105550119'
+                relationships:
+                  customer:
+                    data:
+                      type: customers
+                      id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f
+      responses:
+        '201':
+          description: The contact, as the phone system holds it.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PbxContactDocumentResponse'
+              example:
+                data:
+                  type: contacts
+                  id: 9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+                  attributes:
+                    firstName: Ada
+                    lastName: Lovelace
+                    email: ada@example.com
+                    workNumber: '+15105550119'
+                    mobileNumber: null
+                    homeNumber: null
+                    faxNumber: null
+                    updatedAt: '2027-01-02T08:00:05Z'
+                  relationships:
+                    customer:
+                      data: { type: customers, id: 0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f }
+                  links:
+                    self: https://api.example.com/v1/pbx/contacts/9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The `customer` relationship names a customer that is not yours.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+        '409':
+          description: |
+            The customer already has this contact (`code: contact_exists`), or the customer has no
+            phone system (`code: customer_has_no_phone_system`). Nothing was added.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+              example:
+                errors:
+                  - status: '409'
+                    code: contact_exists
+                    title: Contact exists
+                    detail: This customer already has a contact with the same names, numbers and email address.
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ContactsUnavailable'
+  /v1/pbx/contacts/{contact}:
+    parameters:
+      - $ref: '#/components/parameters/PbxContactId'
+    get:
+      tags: [PBX contacts]
+      operationId: getPbxContact
+      summary: Read one shared contact
+      description: |
+        This read follows the phone system a few seconds behind, as the list does: right after a
+        **201** it can answer **404**. The answer of the write is the contact as the phone system has
+        it, so there is no need to read it again.
+
+        A contact of another customer or account answers **404**, not 403.
+      security:
+        - bearerAuth: [pbx-contacts:read]
+      responses:
+        '200':
+          description: The shared contact.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PbxContactDocumentResponse'
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      tags: [PBX contacts]
+      operationId: updatePbxContact
+      summary: Change a shared contact
+      description: |
+        Send only the fields that change. `null` clears a field; a contact keeps a first name or a
+        last name. The customer cannot change. It answers **200** with the contact as the phone system
+        holds it after the change.
+
+        The contact is read from the phone system first, and not from the list. So you can change a
+        contact that you added a moment ago, and one that was deleted answers **404** at once.
+      security:
+        - bearerAuth: [pbx-contacts:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PbxContactUpdateRequest'
+            example:
+              data:
+                type: contacts
+                id: 9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b
+                attributes:
+                  mobileNumber: '+15105550142'
+      responses:
+        '200':
+          description: The contact, as the phone system holds it.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PbxContactDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ContactsUnavailable'
+    delete:
+      tags: [PBX contacts]
+      operationId: deletePbxContact
+      summary: Delete a shared contact
+      description: |
+        It answers **204** when the phone system no longer has the contact. A delete cannot be undone.
+        A second delete answers **404**.
+      security:
+        - bearerAuth: [pbx-contacts:write]
+      responses:
+        '204':
+          description: Deleted. No body.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ContactsUnavailable'
   /v1/pbx/call-records:
     get:
       tags: [Call records]
@@ -14376,6 +14674,12 @@ components:
       required: true
       description: The PBX subscriber's id.
       schema: { type: string, format: uuid }
+    PbxContactId:
+      name: contact
+      in: path
+      required: true
+      description: The shared contact's id.
+      schema: { type: string, maxLength: 36 }
     PbxDeviceId:
       name: device
       in: path
@@ -14598,6 +14902,26 @@ components:
         application/vnd.api+json:
           schema:
             $ref: '#/components/schemas/ErrorDocument'
+    ContactsUnavailable:
+      description: |
+        The phone system did not answer, or did not confirm the write (`code: contacts_unavailable`).
+        Nothing is wrong with the request: send it again after `Retry-After` seconds. That is always
+        safe. If the first request did its work after all, a create then answers **409**
+        `contact_exists`, a change **200** and a delete **404**.
+      headers:
+        Retry-After:
+          description: Seconds to wait before you send the request again.
+          schema: { type: integer }
+      content:
+        application/vnd.api+json:
+          schema:
+            $ref: '#/components/schemas/ErrorDocument'
+          example:
+            errors:
+              - status: '503'
+                code: contacts_unavailable
+                title: Contact change not confirmed
+                detail: The phone system did not confirm the change. Send the request again.
     BadVoicemailPbxHost:
       description: |
         `pbxHost` is not one host name: it has a character other than a letter, a digit, `.` or `-`, is
@@ -15175,6 +15499,9 @@ components:
         - phone_system_unavailable
         - destination_not_confirmed
         - number_is_trunk_caller_id
+        - contact_exists
+        - contacts_unavailable
+        - customer_has_no_phone_system
     ErrorDocument:
       type: object
       required: [errors]
@@ -21764,7 +22091,7 @@ components:
       type: object
       description: |
         A subscriber on a customer's phone system — a person or a machine; `kind` says which. Every
-        field is read-only: this API does not write the phone system, and the write surface answers
+        field is read-only: this API does not write a subscriber, and the write surface answers
         with a change INTENT rather than an update.
       properties:
         user: { type: [string, 'null'], description: 'The extension.' }
@@ -21851,6 +22178,113 @@ components:
           $ref: '#/components/schemas/CollectionLinks'
         meta:
           $ref: '#/components/schemas/DocumentMeta'
+    PbxContactAttributes:
+      type: object
+      description: |
+        One person or company on a customer's shared contact list. A number is E.164 with its `+`. A
+        contact that was typed into the phone system by hand can hold something that is no phone
+        number; it is then served as it is.
+      properties:
+        firstName: { type: [string, 'null'] }
+        lastName: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        workNumber: { type: [string, 'null'], example: '+15105550119' }
+        mobileNumber: { type: [string, 'null'], example: '+15105550142' }
+        homeNumber: { type: [string, 'null'], example: '+15105550143' }
+        faxNumber: { type: [string, 'null'], example: '+15105550144' }
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When the contact was added or last changed. Read-only. The phone system keeps more than
+            one copy, so two reads of one contact can differ by a second.
+    PbxContactWriteAttributes:
+      type: object
+      description: |
+        The fields a client sets. `null`, an empty text and a field that is not sent are all "not
+        set" on a create; on a change, a field that is not sent stays as it is.
+      properties:
+        firstName: { type: [string, 'null'], maxLength: 64, description: 'One line of text. A contact has a first name or a last name.' }
+        lastName: { type: [string, 'null'], maxLength: 64, description: 'One line of text.' }
+        email: { type: [string, 'null'], maxLength: 128, description: 'An email address, in ASCII.' }
+        workNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550119' }
+        mobileNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550142' }
+        homeNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550143' }
+        faxNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550144' }
+    PbxContactRelationships:
+      type: object
+      properties:
+        customer:
+          $ref: '#/components/schemas/RelationshipToOne'
+    PbxContactResource:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [contacts] }
+        id:
+          type: string
+          description: |
+            Stable for the life of the contact, and the same in every region. Treat it as opaque text:
+            it looks like a UUID, and a contact that did not come from this API can have another form.
+        attributes:
+          $ref: '#/components/schemas/PbxContactAttributes'
+        relationships:
+          $ref: '#/components/schemas/PbxContactRelationships'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/ResourceMeta'
+    PbxContactDocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PbxContactResource'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    PbxContactCollectionDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PbxContactResource'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    PbxContactCreateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes, relationships]
+          properties:
+            type: { type: string, enum: [contacts] }
+            attributes:
+              $ref: '#/components/schemas/PbxContactWriteAttributes'
+            relationships:
+              type: object
+              required: [customer]
+              properties:
+                customer:
+                  $ref: '#/components/schemas/RelationshipToOne'
+    PbxContactUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id, attributes]
+          properties:
+            type: { type: string, enum: [contacts] }
+            id: { type: string }
+            attributes:
+              $ref: '#/components/schemas/PbxContactWriteAttributes'
     PbxDeviceAttributes:
       type: object
       description: |

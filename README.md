@@ -1491,6 +1491,45 @@ Reading needs `pbx-voicemails:read`; saving and deleting need
 `pbx-voicemails:write`, which includes the read. A credential for one customer
 can hold either.
 
+### Shared contacts
+
+A customer's shared contacts are the names its users' phone apps show for a
+number.
+
+```ts
+const contact = await client.pbx.contacts.create({
+  customer: clinic,
+  firstName: "Ada",
+  lastName: "Lovelace",
+  workNumber: "+15105550119",
+});
+
+await client.pbx.contacts.update(contact.id, { mobileNumber: "+15105550142", email: null });
+
+const known = await client.pbx.contacts.list({ customer: clinic, phoneNumber: "+15105550142" });
+console.log(known.data[0]?.lastName);
+
+await client.pbx.contacts.delete(contact.id);
+```
+
+A contact has a first name or a last name, and up to four numbers in E.164:
+`workNumber`, `mobileNumber`, `homeNumber` and `faxNumber`. `update()` changes
+only the fields you name, and `null` clears one. A contact that one user keeps
+for itself is not on this list.
+
+**A write answers with the contact as the phone system holds it**, so there is
+no need to read it again. `list()` and `get()` follow the phone system a few
+seconds behind: right after a `create()`, `get()` can be a `NotFoundError`.
+
+**`create()` is sent once.** When you get no answer, or a 503 with `code`
+`contacts_unavailable`, call it again. If the first one did add the contact, the
+second one is a `ConflictError` with `code` `contact_exists`, and the contact is
+not added twice. Two contacts are the same when every name, every number and the
+email address are the same.
+
+Reading needs `pbx-contacts:read`, and a change needs `pbx-contacts:write`. A
+credential for one customer can hold either.
+
 ### Who is on the phone system, and what is registered
 
 ```ts
@@ -2112,6 +2151,10 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.pbx.voicemails.save(subscriberId, key, { pbxHost? })` | `pbx-voicemails:write` | Save a `new` voicemail, or restore a `deleted` one. Resolves to the `Voicemail` as the mailbox shows it after the move (no link). Safe to send again; resent like a read. |
 | `client.pbx.voicemails.delete(subscriberId, key, { pbxHost? })` | `pbx-voicemails:write` | Move the voicemail to the trash (`deleted`); `save()` restores it until the phone system removes it one or two nights later. Resolves on the 204. Safe to send again. |
 | `client.pbx.voicemails.download(voicemail)` | — (the link is signed) | The `audio/wav` bytes behind a `get()` answer's `contentUrl`, as a `Uint8Array`, fetched with no `Authorization` header. A voicemail with no link is refused before anything is sent. |
+| `client.pbx.contacts.list({ customer?, search?, phoneNumber?, sort?, after?, before?, pageSize? })` | `pbx-contacts:read` | A `PagePromise` of shared `PbxContact`s, by last name. `phoneNumber` finds who a number belongs to; `search` is a part of the name or email address. A few seconds behind the phone system. |
+| `client.pbx.contacts.get(contactId)` | `pbx-contacts:read` | One `PbxContact`. |
+| `client.pbx.contacts.create({ customer, firstName?, lastName?, email?, workNumber?, mobileNumber?, homeNumber?, faxNumber? })` | `pbx-contacts:write` | Add a contact to one customer's list. Sent once; a `ConflictError` `contact_exists` when the same contact is there. |
+| `client.pbx.contacts.update(contactId, { firstName?, … })` / `delete(contactId)` | `pbx-contacts:write` | Change the fields you name (`null` clears one), or delete the contact. Resent on a transient failure. |
 | `client.pbx.subscribers.list({ customer?, user?, search?, kind?, hasDevices?, after?, before?, pageSize? })` | `pbx-users:read` | A `PagePromise`: one `PbxSubscriberPage` (`data`, `nextCursor`), or every item with `for await`. `user` is the exact extension; `search` is the directory box; `kind` is one word, a comma list or an array; `hasDevices` narrows to subscribers with (or without) a device. |
 | `client.pbx.subscribers.get(subscriberId)` | `pbx-users:read` | One `PbxSubscriber`. Its `createdAt`/`updatedAt` are strings, not `Date`s. |
 | `client.pbx.subscribers.call(subscriberId, { destination, callerId?, autoAnswer?, device?, idempotencyKey? })` | `pbx-calls:write` | Have that subscriber's phone place a call. Resolves to a `PbxCall` — an intent, not a call that happened. Sends an `Idempotency-Key` on every request (yours, or a fresh UUID); `idempotentReplay` says when the answer replays an earlier call. |

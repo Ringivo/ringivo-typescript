@@ -892,6 +892,33 @@ export interface PbxDevice {
 export type PbxDevicePage = Page<PbxDevice>;
 
 /**
+ * One person or company on a customer's shared contact list.
+ *
+ * A number is E.164 with its `+`. A contact that somebody typed into the phone
+ * system by hand can hold text that is no phone number, and it arrives as it
+ * is. `updatedAt` is when the contact was added or last changed; the phone
+ * system keeps more than one copy, so two reads of one contact can differ by a
+ * second.
+ */
+export interface PbxContact {
+  /** Stable for the life of the contact. Treat it as opaque text. */
+  readonly id: string;
+  readonly firstName: string | null;
+  readonly lastName: string | null;
+  readonly email: string | null;
+  readonly workNumber: string | null;
+  readonly mobileNumber: string | null;
+  readonly homeNumber: string | null;
+  readonly faxNumber: string | null;
+  readonly updatedAt: Date | null;
+  readonly customerId: string | null;
+  readonly raw: RawJson;
+}
+
+/** One page of `pbx.contacts.list()`, by last name. */
+export type PbxContactPage = Page<PbxContact>;
+
+/**
  * One call, as the phone system recorded it.
  *
  * **0.11.0 rebuilt this model to the API's one clean camelCase shape.**
@@ -1408,6 +1435,29 @@ export function pbxDevicePageFromDocument(document: RawJson): PageParts<PbxDevic
     nextCursor: nextCursorOf(document),
     raw: document,
   };
+}
+
+/** Build from a JSON:API resource object — every shared-contact call. */
+export function pbxContactFromResource(resource: RawJson): PbxContact {
+  const attributes = nested(resource, "attributes") ?? {};
+
+  return Object.freeze({
+    id: text(resource, "id") ?? "",
+    firstName: text(attributes, "firstName"),
+    lastName: text(attributes, "lastName"),
+    email: text(attributes, "email"),
+    workNumber: text(attributes, "workNumber"),
+    mobileNumber: text(attributes, "mobileNumber"),
+    homeNumber: text(attributes, "homeNumber"),
+    faxNumber: text(attributes, "faxNumber"),
+    updatedAt: instant(attributes.updatedAt),
+    customerId: relationshipId(resource, "customer"),
+    raw: resource,
+  });
+}
+
+export function pbxContactPageFromDocument(document: RawJson): PageParts<PbxContact> {
+  return pageOf(document, pbxContactFromResource);
 }
 
 /** Build from a JSON:API resource object — every call-record read. */

@@ -3,7 +3,7 @@
  * what was called — asking somebody's phone to place a call, and asking for a
  * call's transcript.
  *
- * -- ONE NAMESPACE, THREE COLLECTIONS AND TWO ACTIONS -----------------------
+ * -- ONE NAMESPACE, FIVE COLLECTIONS AND TWO ACTIONS ------------------------
  * `client.pbx.subscribers` are every extension on the phone system — people
  * AND machines, told apart by `kind` — `client.pbx.devices` the SIP
  * registrations their phones made, and `client.pbx.callRecords` the call log.
@@ -41,7 +41,7 @@
  * error rather than a 422 somebody reads out of a log.
  *
  * -- VOICEMAIL IS READ FROM THE PHONE SYSTEM, ONE MAILBOX AT A TIME ---------
- * `client.pbx.voicemails` is the fourth collection. A voicemail lives under
+ * `client.pbx.voicemails` is a collection too. A voicemail lives under
  * its subscriber, so each call names the subscriber, and the API keeps no
  * copy: every read asks the phone system, which can answer 503
  * `voicemail_source_unavailable`. It needs its own scopes:
@@ -49,6 +49,11 @@
  * `save()` (or restore from the trash) and `delete()` (to the trash). The
  * reads and the moves are spec-typed like the others; the audio is a signed
  * link, followed without the bearer token.
+ *
+ * -- SHARED CONTACTS ARE READ AND WRITTEN -----------------------------------
+ * `client.pbx.contacts` is the shared contact list of a customer
+ * (pbxContacts.ts), with its own scopes, `pbx-contacts:read` and
+ * `pbx-contacts:write`.
  *
  * -- THE WIRE IS camelCase HERE --------------------------------------------
  * `/v1/pbx/` attributes and filters are spelled `startedAfter`,
@@ -62,6 +67,7 @@ import { callOptions, type RequestOptions, sendThrough } from "./client.js";
 import { type PagePromise, paginate } from "./pagination.js";
 import { JSON_MEDIA_TYPE, JSONAPI_MEDIA_TYPE, transportOf } from "./client.js";
 import { appPageBody, type SetAppPageOptions } from "./appPages.js";
+import { PbxContacts } from "./pbxContacts.js";
 import {
   type AppPage,
   appPageFromResource,
@@ -1093,7 +1099,7 @@ export class PbxVoicemails {
   }
 }
 
-/** The `client.pbx` namespace: the four collections and the two actions. */
+/** The `client.pbx` namespace: the five collections and the two actions. */
 export class Pbx {
   /** Your customers' call log. */
   readonly callRecords: CallRecords;
@@ -1107,11 +1113,15 @@ export class Pbx {
   /** One subscriber's mailbox: list, read, read the transcript, save, delete, and download the audio. */
   readonly voicemails: PbxVoicemails;
 
+  /** Your customers' shared contacts: list, read, add, change and delete. */
+  readonly contacts: PbxContacts;
+
   constructor(client: Ringivo) {
     this.callRecords = new CallRecords(client);
     this.subscribers = new PbxSubscribers(client);
     this.devices = new PbxDevices(client);
     this.voicemails = new PbxVoicemails(client);
+    this.contacts = new PbxContacts(client);
   }
 }
 
