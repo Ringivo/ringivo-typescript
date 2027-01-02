@@ -236,6 +236,23 @@ tags:
       **Buying is two calls.** `GET /v1/available-numbers` offers numbers, each with an
       `offerToken`; `POST /v1/number-orders` spends the tokens. The rest of the inventory — the
       list, one number and releasing — is documented as it is written up.
+  - name: Phone number tags
+    description: |
+      Your own words for your phone numbers, such as `Main line` or `To port out`, each with a color.
+      A number has zero to 20 tags, and a tag can be on any number of your numbers, whichever
+      customer holds them. You can have 200 tags.
+
+      **A tag is a resource of its own.** Make it with `POST /v1/phone-number-tags`, put it on a
+      number with `POST /v1/phone-numbers/{phoneNumber}/relationships/tags`, and read the numbers
+      that have it with `GET /v1/phone-numbers?filter[tags][]=<id>`.
+
+      **Tags have a pair of scopes of their own.** `number-tags:read` reads them, and
+      `number-tags:write` also creates, changes and deletes them and puts them on your numbers. Neither
+      reads or changes anything else of a number, and no `numbers:` scope reaches the tags. To list your
+      numbers by tag, ask for `numbers:read` and `number-tags:read`.
+
+      **Tags are yours, and not your customers'.** A credential issued for one customer can neither read
+      nor change them.
   - name: PBX numbers
     description: |
       A number inside a customer's phone system. Routing a number to the phone system
@@ -7950,6 +7967,182 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+  /v1/phone-number-tags:
+    get:
+      tags: [Phone number tags]
+      operationId: listPhoneNumberTags
+      summary: List your phone number tags
+      description: |
+        Newest first. A credential issued for one customer gets **403**.
+      security:
+        - bearerAuth: [number-tags:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+        - $ref: '#/components/parameters/Sort'
+        - name: filter[name]
+          in: query
+          required: false
+          description: |
+            The tag with this name. The case of the letters does not count: `main line` finds
+            `Main line`.
+          schema: { type: string }
+          example: Main line
+        - name: filter[id][]
+          in: query
+          required: false
+          description: |
+            One or more tag ids. Repeat the parameter once per id:
+            `filter[id][]=<first>&filter[id][]=<second>`. Sent without the brackets it is refused
+            with a 400.
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: A page of your tags.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagCollectionDocument'
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Phone number tags]
+      operationId: createPhoneNumberTag
+      summary: Create a phone number tag
+      description: |
+        A name and a color, both required. You have one tag of a name: a second one is a **422** on
+        `/data/attributes/name`, and the case of the letters does not count (`main line` and
+        `Main line` are one name). Blanks at each end of the name are removed, and a run of blanks
+        inside it becomes one space. A character that draws nothing is removed too, and a name that shows
+        nothing is a **422**.
+
+        You can have 200 tags, and one more is a **422** on `/data/attributes/name`. The new tag is on no
+        number yet. A credential issued for one customer gets **403**.
+      security:
+        - bearerAuth: [number-tags:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberTagCreateRequest'
+            example:
+              data:
+                type: phone-number-tags
+                attributes:
+                  name: Main line
+                  color: '#2563eb'
+      responses:
+        '201':
+          description: The tag as stored.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/phone-number-tags/{phoneNumberTag}:
+    parameters:
+      - $ref: '#/components/parameters/PhoneNumberTagId'
+    get:
+      tags: [Phone number tags]
+      operationId: getPhoneNumberTag
+      summary: Read one phone number tag
+      description: |
+        To read the numbers that have it, use `GET /v1/phone-numbers?filter[tags][]=<id>`. A tag that is
+        not yours answers **404**.
+      security:
+        - bearerAuth: [number-tags:read]
+      responses:
+        '200':
+          description: The tag.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      tags: [Phone number tags]
+      operationId: updatePhoneNumberTag
+      summary: Change a phone number tag
+      description: |
+        Changes the name, the color or both, on every number that has the tag. A member you do not send
+        stays as it is. A name that another tag of yours has is a **422** on `/data/attributes/name`, as
+        when you create one.
+      security:
+        - bearerAuth: [number-tags:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberTagUpdateRequest'
+            example:
+              data:
+                type: phone-number-tags
+                id: 0198c4a1-9a10-7c21-8d32-4e5f60718293
+                attributes:
+                  color: '#16a34a'
+      responses:
+        '200':
+          description: The tag as stored.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      tags: [Phone number tags]
+      operationId: deletePhoneNumberTag
+      summary: Delete a phone number tag
+      description: |
+        The tag comes off every number that has it. Nothing else about those numbers changes. A tag that
+        is in use is not refused, and there is no undo.
+      security:
+        - bearerAuth: [number-tags:write]
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
   /v1/phone-numbers:
     get:
       tags: [Phone numbers]
@@ -7999,6 +8192,18 @@ paths:
           schema:
             type: array
             items: { type: string, format: uuid }
+        - name: filter[tags][]
+          in: query
+          required: false
+          description: |
+            One or more tag ids (`phone-number-tags`): the numbers that have at least one of these tags.
+            Repeat the parameter once per id: `filter[tags][]=<first>&filter[tags][]=<second>`. Sent
+            without the brackets it is refused with a 400. The id of a tag that does not exist matches
+            no number. A credential without `number-tags:read`, and one issued for one customer, gets
+            **403**.
+          schema:
+            type: array
+            items: { type: string, format: uuid }
         - $ref: '#/components/parameters/PhoneNumberInclude'
       responses:
         '200':
@@ -8029,6 +8234,10 @@ paths:
         or `null` while the number is in your own pool. Send `include=customer` to get the customer
         itself in `included` as well.
 
+        **`relationships.tags.data` names the tags on it:** their identifiers, or an empty list. Send
+        `include=tags` to get their names and colors in `included`. Both need `number-tags:read` as well;
+        without it the answer has no `tags`.
+
         A number that is not yours answers **404**.
       security:
         - bearerAuth: [numbers:read]
@@ -8056,7 +8265,7 @@ paths:
       description: |
         `notes` is the one attribute you may change: your own short note on the number, up to 255
         characters. Send `null` or an empty string to remove it. Spaces at either end are removed.
-        Everything else about a number has its own endpoint (assign, route, release), so naming any
+        Everything else about a number has its own endpoint (assign, route, tags, release), so naming any
         other attribute with a CHANGED value is a 422; echoing the document back unchanged is fine.
 
         A credential scoped to one customer cannot change a note (**403**). A number that is not
@@ -8082,6 +8291,187 @@ paths:
             application/vnd.api+json:
               schema:
                 $ref: '#/components/schemas/PhoneNumberDocumentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/phone-numbers/{phoneNumber}/tags:
+    parameters:
+      - $ref: '#/components/parameters/PhoneNumberId'
+    get:
+      tags: [Phone number tags]
+      operationId: listTagsOfPhoneNumber
+      summary: List the tags on a phone number
+      description: |
+        The tags themselves, with their names and colors. A number that is not yours answers **404**, and
+        a credential issued for one customer gets **403**.
+      security:
+        - bearerAuth: [number-tags:read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageAfter'
+        - $ref: '#/components/parameters/PageBefore'
+      responses:
+        '200':
+          description: The tags on the number.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagCollectionDocument'
+        '400':
+          $ref: '#/components/responses/BadQuery'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/phone-numbers/{phoneNumber}/relationships/tags:
+    parameters:
+      - $ref: '#/components/parameters/PhoneNumberId'
+    get:
+      tags: [Phone number tags]
+      operationId: getPhoneNumberTagIds
+      summary: Read which tags are on a phone number
+      description: |
+        The identifiers of the tags only. The same list is `relationships.tags.data` of the number.
+      security:
+        - bearerAuth: [number-tags:read]
+      responses:
+        '200':
+          description: The identifiers of the tags on the number.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagIdentifiersDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Phone number tags]
+      operationId: addTagsToPhoneNumber
+      summary: Put tags on a phone number
+      description: |
+        Adds the tags you send, and the number keeps the ones it has. A tag that is on the number
+        already stays on it, so the same request twice is safe.
+
+        **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+        at it (`source.pointer`, such as `/data/0`). A number can have 20 tags, and a request can name 20:
+        one more is a **422** on `/data`. So is a tag that somebody deletes at the same moment.
+
+        A number that is not yours answers **404**. A credential issued for one customer gets **403**.
+      security:
+        - bearerAuth: [number-tags:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberTagIdentifiersRequest'
+            example:
+              data:
+                - type: phone-number-tags
+                  id: 0198c4a1-9a10-7c21-8d32-4e5f60718293
+      responses:
+        '200':
+          description: The identifiers of all the tags that the number has now.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagIdentifiersDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      tags: [Phone number tags]
+      operationId: replaceTagsOfPhoneNumber
+      summary: Set the tags of a phone number
+      description: |
+        The number has exactly the tags you send: one you leave out comes off. An empty list takes all
+        of them off.
+
+        **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+        at it (`source.pointer`, such as `/data/0`). A list of more than 20 is a **422** on `/data`. So is a
+        tag that somebody deletes at the same moment.
+      security:
+        - bearerAuth: [number-tags:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberTagIdentifiersRequest'
+            example:
+              data:
+                - type: phone-number-tags
+                  id: 0198c4a1-9a10-7c21-8d32-4e5f60718293
+      responses:
+        '200':
+          description: The identifiers of all the tags that the number has now.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagIdentifiersDocument'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableDocument'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      tags: [Phone number tags]
+      operationId: removeTagsFromPhoneNumber
+      summary: Take tags off a phone number
+      description: |
+        Takes off the tags you send, and the number keeps the others. The tags themselves are not
+        deleted. A tag that is not on the number changes nothing, so the same request twice is safe.
+
+        **When it is refused, nothing changes.** An id that is not one of your tags is a **404** that points
+        at it (`source.pointer`, such as `/data/0`). A list of more than 20 is a **422** on `/data`: to take
+        every tag off, send an empty list with `PATCH`.
+      security:
+        - bearerAuth: [number-tags:write]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              $ref: '#/components/schemas/PhoneNumberTagIdentifiersRequest'
+            example:
+              data:
+                - type: phone-number-tags
+                  id: 0198c4a1-9a10-7c21-8d32-4e5f60718293
+      responses:
+        '200':
+          description: The identifiers of all the tags that the number has now.
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/PhoneNumberTagIdentifiersDocument'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -14342,10 +14732,17 @@ components:
       required: false
       description: |
         `customer` side-loads the customer that holds each number, and fills
-        `relationships.customer.data` (`null` for a number in your own pool).
-      schema:
-        type: string
-        enum: [customer]
+        `relationships.customer.data` (`null` for a number in your own pool). `tags` side-loads the
+        tags on each number, for a credential that also has `number-tags:read`. Send both with a comma:
+        `include=customer,tags`.
+      schema: { type: string }
+      example: customer,tags
+    PhoneNumberTagId:
+      name: phoneNumberTag
+      in: path
+      required: true
+      description: The phone number tag's id.
+      schema: { type: string, format: uuid }
     PhoneNumberId:
       name: phoneNumber
       in: path
@@ -15943,6 +16340,12 @@ components:
               $ref: '#/components/schemas/RelationshipToOne'
             pbxNumber:
               $ref: '#/components/schemas/RelationshipToOne'
+            tags:
+              description: |
+                Your tags on this number (`phone-number-tags`), always with their identifiers. A
+                credential without `number-tags:read`, and one issued for one customer, never sees this
+                member.
+              $ref: '#/components/schemas/RelationshipToMany'
         links:
           $ref: '#/components/schemas/ResourceLinks'
         meta:
@@ -16008,9 +16411,13 @@ components:
           $ref: '#/components/schemas/PhoneNumberResource'
         included:
           type: array
-          description: The customer that holds the number, when you sent `include=customer` and one does.
+          description: |
+            The customer that holds the number, when you sent `include=customer` and one does, and the tags
+            on it, when you sent `include=tags`.
           items:
-            $ref: '#/components/schemas/CustomerResource'
+            anyOf:
+              - $ref: '#/components/schemas/CustomerResource'
+              - $ref: '#/components/schemas/PhoneNumberTagResource'
         links:
           $ref: '#/components/schemas/ResourceLinks'
         meta:
@@ -16025,11 +16432,140 @@ components:
             $ref: '#/components/schemas/PhoneNumberResource'
         included:
           type: array
-          description: The customers that hold these numbers, when you sent `include=customer`.
+          description: |
+            The customers that hold these numbers, when you sent `include=customer`, and the tags on them,
+            when you sent `include=tags`.
           items:
-            $ref: '#/components/schemas/CustomerResource'
+            anyOf:
+              - $ref: '#/components/schemas/CustomerResource'
+              - $ref: '#/components/schemas/PhoneNumberTagResource'
         links:
           $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+
+    # -- phone-number-tags ---------------------------------------------------------------------------
+    PhoneNumberTagResource:
+      type: object
+      required: [type, id, attributes]
+      properties:
+        type: { type: string, enum: [phone-number-tags] }
+        id: { type: string, format: uuid }
+        attributes:
+          type: object
+          required: [name, color]
+          properties:
+            name:
+              $ref: '#/components/schemas/PhoneNumberTagName'
+            color:
+              $ref: '#/components/schemas/PhoneNumberTagColor'
+            createdAt: { type: string, format: date-time, readOnly: true }
+            updatedAt: { type: string, format: date-time, readOnly: true }
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/ResourceMeta'
+    PhoneNumberTagName:
+      type: string
+      minLength: 1
+      maxLength: 32
+      description: |
+        What the tag says, with spaces if you like. No two of your tags have the same name, and the case
+        of the letters does not count. Characters that draw nothing are removed.
+      example: Main line
+    PhoneNumberTagColor:
+      type: string
+      pattern: '^#[0-9A-Fa-f]{6}$'
+      description: The color of the tag, as `#` and six hexadecimal digits. It is stored in small letters.
+      example: '#2563eb'
+    PhoneNumberTagDocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PhoneNumberTagResource'
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    PhoneNumberTagCollectionDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhoneNumberTagResource'
+        links:
+          $ref: '#/components/schemas/CollectionLinks'
+        meta:
+          $ref: '#/components/schemas/DocumentMeta'
+    PhoneNumberTagCreateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, attributes]
+          properties:
+            type: { type: string, enum: [phone-number-tags] }
+            attributes:
+              type: object
+              additionalProperties: false
+              required: [name, color]
+              properties:
+                name:
+                  $ref: '#/components/schemas/PhoneNumberTagName'
+                color:
+                  $ref: '#/components/schemas/PhoneNumberTagColor'
+    PhoneNumberTagUpdateRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, enum: [phone-number-tags] }
+            id: { type: string, format: uuid }
+            attributes:
+              type: object
+              description: |
+                `createdAt` and `updatedAt` may be echoed back with their current values, and are a 422 with
+                different ones.
+              properties:
+                name:
+                  $ref: '#/components/schemas/PhoneNumberTagName'
+                color:
+                  $ref: '#/components/schemas/PhoneNumberTagColor'
+              additionalProperties: true
+    PhoneNumberTagIdentifiersRequest:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string, enum: [phone-number-tags] }
+              id: { type: string, format: uuid }
+    PhoneNumberTagIdentifiersDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string, enum: [phone-number-tags] }
+              id: { type: string, format: uuid }
+        links:
+          $ref: '#/components/schemas/ResourceLinks'
         meta:
           $ref: '#/components/schemas/DocumentMeta'
     PhoneNumberOutboundCallerName:
