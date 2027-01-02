@@ -41,11 +41,13 @@
  * call log, plus `pbx.callRecords.recordings()`/`.transcripts()` for what
  * was captured of one call, `pbx.subscribers` for every extension (people
  * and machines, told apart by `kind`), `pbx.devices` for what their phones
- * have registered, `pbx.voicemails` for one subscriber's mailbox, and
+ * have registered, `pbx.voicemails` for one subscriber's mailbox,
+ * `pbx.contacts` for the shared contacts that the phone apps show, and
  * `pbx.subscribers.call()` to ask one
  * of those phones to dial out. Reading needs `pbx-call-records:read` and
  * `pbx-users:read`; transcripts need `pbx-transcripts:read` too; voicemail
- * needs `pbx-voicemails:read`; click-to-dial needs `pbx-calls:write`.
+ * needs `pbx-voicemails:read`; contacts need `pbx-contacts:read` or
+ * `pbx-contacts:write`; click-to-dial needs `pbx-calls:write`.
  *
  * Your customers themselves are `client.customers` — list, read, create,
  * change and delete them (`customers:read`/`customers:write`, which only an
@@ -196,6 +198,8 @@ export type {
   OutboundMessageEventData,
   OutboundMessageMediaItem,
   PbxCall,
+  PbxContact,
+  PbxContactPage,
   PbxDevice,
   PbxDevicePage,
   PbxSubscriber,
@@ -247,6 +251,13 @@ export type {
 } from "./models.js";
 export { Page, PagePromise } from "./pagination.js";
 export { CallRecords, Pbx, PbxDevices, PbxSubscribers, PbxVoicemails } from "./pbx.js";
+export { PbxContacts } from "./pbxContacts.js";
+export type {
+  CreatePbxContactOptions,
+  ListPbxContactsOptions,
+  PbxContactFields,
+  UpdatePbxContactOptions,
+} from "./pbxContacts.js";
 export { PbxNumbers } from "./pbxNumbers.js";
 export type {
   CreatePbxNumberOptions,

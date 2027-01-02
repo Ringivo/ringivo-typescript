@@ -1491,6 +1491,53 @@ Reading needs `pbx-voicemails:read`; saving and deleting need
 `pbx-voicemails:write`, which includes the read. A credential for one customer
 can hold either.
 
+### Shared contacts
+
+A customer's shared contacts are the names its users' phone apps show for a
+number.
+
+```ts
+const contact = await client.pbx.contacts.create({
+  customer: clinic,
+  firstName: "Ada",
+  lastName: "Lovelace",
+  workNumber: "+15105550119",
+});
+
+await client.pbx.contacts.update(contact.id, { mobileNumber: "+15105550142", email: null });
+
+const known = await client.pbx.contacts.list({ customer: clinic, number: "+15105550142" });
+console.log(known.data[0]?.lastName);
+
+await client.pbx.contacts.delete(contact.id);
+```
+
+A contact has a first name or a last name, and up to four numbers in E.164:
+`workNumber`, `mobileNumber`, `homeNumber` and `faxNumber`. A name takes no
+`<`, `>`, `"`, `=` or `\`, and no HTML character reference such as `&quot;`;
+`O'Brien` and `Smith & Sons` are fine. `update()` changes only the fields you
+name, and `null` clears one. A contact that one user keeps
+for itself is not on this list.
+
+**A write answers with the contact as the phone system holds it**, so there is
+no need to read it again. `list()` and `get()` follow the phone system a few
+seconds behind: right after a `create()`, `get()` can be a `NotFoundError`.
+
+**A `create()` is safe to repeat with its key.** Each call sends an
+`Idempotency-Key`, yours (`idempotencyKey`) or a fresh UUID, and the same one on
+every resend, so a lost answer adds no second contact. To repeat a create
+yourself, pass your own key and keep it with the job. A contact that is the same
+in every name, every number and the email address as one that the customer has is
+a `ConflictError` with `code` `contact_exists`.
+
+A 503 with `code` `phone_system_unavailable` changed nothing. After a 504
+`destination_not_confirmed` nobody knows yet whether the change was applied: send
+the same call again, a `create()` with the same key. A 500 `internal_error` is
+refused again until the API is repaired, so it is not resent.
+
+Reading needs `pbx-contacts:read`, and a change needs `pbx-contacts:write`. A
+credential for one customer can hold either.
+
 ### Who is on the phone system, and what is registered
 
 ```ts
@@ -1936,15 +1983,15 @@ what is safe to send twice, and only an answer that may be different next time:
 - **What:** reads, deletes, the PATCH updates, the PUTs (`outboundRoutes.replace()`
   and `setEmergencyRoute()`, each a whole state), the writes that carry an
   `Idempotency-Key` (`faxes.send()`, `pbx.subscribers.call()`,
-  `verifiedCallerIds.sendCode()`, `byotTrunks.create()` and
-  `outboundRoutes.create()`; the same key goes out on every attempt), and a
+  `verifiedCallerIds.sendCode()`, `byotTrunks.create()`,
+  `outboundRoutes.create()` and `pbx.contacts.create()`; the same key goes out on every attempt), and a
   POST the API declares safe to repeat (the app page sets, `setAppPage()` and
   `setRoleAppPage()`, each a whole replacement; `verifiedCallerIds.verify()`;
   `phoneNumbers.setOutboundCallerName()`;
   `outboundRoutes.check()`, which changes nothing). A create with no key is
   sent **once**: if its answer is lost, a second POST could make a second row.
 - **When:** no answer (a refused or reset connection, a timeout), 408, 429,
-  any 5xx, and the 409 `idempotency_key_in_use`.
+  any 5xx but a 500 `internal_error`, and the 409 `idempotency_key_in_use`.
 - **How long:** the server's `Retry-After` when it sends one of up to 60
   seconds; otherwise 0.5 s, then 1 s, doubling to at most 8 s, less up to 25 %
   random jitter. A longer `Retry-After` (a daily cap) is not waited out: the
@@ -1985,9 +2032,10 @@ const client = new Ringivo({ ...credentials, fetch: myFetch, defaultHeaders: { "
 The client's retries are short, inside one call. For anything longer, use
 your own queue, and `isRetryable(error)` as the API's retry contract —
 `true` for no answer (`ApiConnectionError`, `ApiTimeoutError`), for 408, 429
-and every 5xx, and for a 409 whose `code` is `idempotency_key_in_use`. `false`
-for every other refusal (400, 401, 403, 404, every other 409, 422): the same
-request gets the same answer until something changes first. `false` for
+and every 5xx but a 500 whose `code` is `internal_error`, and for a 409 whose
+`code` is `idempotency_key_in_use`. `false` for every other refusal (400, 401,
+403, 404, every other 409, 422): the same request gets the same answer until
+something changes first. `false` for
 `RequestAbortedError`, and for anything this package did not throw for the
 API. A 401, 403 or 404 can be an account setting that is fixed later, such as
 a missing scope; a queue may retry those slowly, after the change.
@@ -2112,6 +2160,10 @@ Every method below also takes a last, optional `RequestOptions` argument
 | `client.pbx.voicemails.save(subscriberId, key, { pbxHost? })` | `pbx-voicemails:write` | Save a `new` voicemail, or restore a `deleted` one. Resolves to the `Voicemail` as the mailbox shows it after the move (no link). Safe to send again; resent like a read. |
 | `client.pbx.voicemails.delete(subscriberId, key, { pbxHost? })` | `pbx-voicemails:write` | Move the voicemail to the trash (`deleted`); `save()` restores it until the phone system removes it one or two nights later. Resolves on the 204. Safe to send again. |
 | `client.pbx.voicemails.download(voicemail)` | — (the link is signed) | The `audio/wav` bytes behind a `get()` answer's `contentUrl`, as a `Uint8Array`, fetched with no `Authorization` header. A voicemail with no link is refused before anything is sent. |
+| `client.pbx.contacts.list({ customer?, search?, number?, sort?, after?, before?, pageSize? })` | `pbx-contacts:read` | A `PagePromise` of shared `PbxContact`s, by last name. `number` finds who a number belongs to; `search` is a part of the name or email address. A few seconds behind the phone system. |
+| `client.pbx.contacts.get(contactId)` | `pbx-contacts:read` | One `PbxContact`. |
+| `client.pbx.contacts.create({ customer, firstName?, lastName?, email?, workNumber?, mobileNumber?, homeNumber?, faxNumber?, idempotencyKey? })` | `pbx-contacts:write` | Add a contact to one customer's list (sends an `Idempotency-Key`, yours or a fresh UUID); a `ConflictError` `contact_exists` when the same contact is there. |
+| `client.pbx.contacts.update(contactId, { firstName?, … })` / `delete(contactId)` | `pbx-contacts:write` | Change the fields you name (`null` clears one), or delete the contact. Resent on a transient failure. |
 | `client.pbx.subscribers.list({ customer?, user?, search?, kind?, hasDevices?, after?, before?, pageSize? })` | `pbx-users:read` | A `PagePromise`: one `PbxSubscriberPage` (`data`, `nextCursor`), or every item with `for await`. `user` is the exact extension; `search` is the directory box; `kind` is one word, a comma list or an array; `hasDevices` narrows to subscribers with (or without) a device. |
 | `client.pbx.subscribers.get(subscriberId)` | `pbx-users:read` | One `PbxSubscriber`. Its `createdAt`/`updatedAt` are strings, not `Date`s. |
 | `client.pbx.subscribers.call(subscriberId, { destination, callerId?, autoAnswer?, device?, idempotencyKey? })` | `pbx-calls:write` | Have that subscriber's phone place a call. Resolves to a `PbxCall` — an intent, not a call that happened. Sends an `Idempotency-Key` on every request (yours, or a fresh UUID); `idempotentReplay` says when the answer replays an earlier call. |

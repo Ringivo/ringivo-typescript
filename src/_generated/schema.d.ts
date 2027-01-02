@@ -4303,6 +4303,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/pbx/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List shared contacts
+         * @description The shared contacts of your customers, by last name. Send `filter[customer]` for the list of
+         *     one customer. A contact that one user keeps for itself is not listed.
+         *
+         *     To find who a number belongs to, send `filter[number]`.
+         *
+         *     **The list follows the phone system a few seconds behind.** So a contact that was added a
+         *     moment ago can be missing here, and one that was deleted can still be here.
+         *
+         *     A credential that reaches no customer with a phone system is refused with a **400**, and not
+         *     given an empty page.
+         */
+        get: operations["listPbxContacts"];
+        put?: never;
+        /**
+         * Add a shared contact
+         * @description Adds one contact to the list of one customer. It answers **201** when the phone system has
+         *     the contact, so it can be changed or deleted at once. Each user's phone app shows it the next
+         *     time it reads the list.
+         *
+         *     Send a first name or a last name, and each number in E.164.
+         *
+         *     **Send an `Idempotency-Key` to make a repeat safe.** It is optional. If you did not get the
+         *     answer, send the same request with the same key: you get a **201** with the contact that the
+         *     first one added, marked `Idempotent-Replay: true`, and no second contact is added.
+         *
+         *     - **The same key with different values** is a **422** `idempotency_key_reused`; nothing is
+         *       added. Use a new key for a new contact.
+         *     - **The same key while the first request still runs** waits up to 15 seconds, then answers
+         *       **409** `idempotency_key_in_use` with `Retry-After`. Retry with the SAME key.
+         *     - **Scope and retention:** a key belongs to the customer that the contact is added to. It is
+         *       remembered as long as the contact has the values that it was added with: after you change
+         *       the contact, the key answers `idempotency_key_reused`, and after you delete it, the key adds
+         *       it again.
+         *
+         *     **With no key,** a repeat of a request that did add the contact answers **409**
+         *     `contact_exists`, which does not name the contact. A repeat that comes before the phone system
+         *     has the first one can add the contact twice.
+         *
+         *     **The phone system refuses a second contact that is the same** (`contact_exists`): every name,
+         *     every number and the email address. Capital and small letters do not count.
+         *
+         *     A credential issued for one customer may add contacts for that customer only. A customer that
+         *     is not yours answers **404**.
+         */
+        post: operations["createPbxContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pbx/contacts/{contact}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The shared contact's id. */
+                contact: components["parameters"]["PbxContactId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read one shared contact
+         * @description This read follows the phone system a few seconds behind, as the list does: right after a
+         *     **201** it can answer **404**. The answer of the write is the contact as the phone system has
+         *     it, so there is no need to read it again.
+         *
+         *     A contact of another customer or account answers **404**, not 403.
+         */
+        get: operations["getPbxContact"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a shared contact
+         * @description It answers **204** when the phone system no longer has the contact. A delete cannot be undone.
+         *     A second delete answers **404**.
+         */
+        delete: operations["deletePbxContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a shared contact
+         * @description Send only the fields that change. `null` clears a field; a contact keeps a first name or a
+         *     last name. The customer cannot change. It answers **200** with the contact as the phone system
+         *     holds it after the change.
+         *
+         *     The contact is read from the phone system first, and not from the list. So you can change a
+         *     contact that you added a moment ago, and one that was deleted answers **404** at once.
+         */
+        patch: operations["updatePbxContact"];
+        trace?: never;
+    };
     "/v1/pbx/call-records": {
         parameters: {
             query?: never;
@@ -5966,7 +6067,7 @@ export interface components {
          *     detail.
          * @enum {string}
          */
-        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "fax_cancel_first" | "fax_on_call" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "email_not_confirmed" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_transcript_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "teams_not_available" | "teams_connection_exists" | "teams_connection_not_waiting" | "teams_connection_not_ready" | "teams_pbx_user_exists" | "teams_connection_in_use" | "teams_removal_not_queued" | "caller_id_has_e911_address" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_routes_replace_too_large" | "byot_trunk_passwords_unavailable" | "byot_trunk_writes_paused" | "teams_trunk_refused" | "teams_trunk_user_exists" | "teams_users_unavailable" | "teams_trunk_removal_not_queued" | "number_on_teams_trunk_user" | "pbx_number_not_active" | "pbx_number_missing" | "pbx_number_held_by_another_domain" | "pbx_number_has_two_rules" | "pbx_number_by_time_of_day" | "destination_target_unknown" | "destination_number_not_valid" | "phone_system_unavailable" | "destination_not_confirmed" | "number_is_trunk_caller_id";
+        ErrorCode: "validation_failed" | "unknown_member" | "caller_id_not_permitted" | "document_too_large" | "too_many_pages" | "unsupported_media_type" | "fax_account_suspended" | "fax_account_has_routed_numbers" | "number_is_default_caller_id" | "fax_cancel_first" | "fax_on_call" | "rate_limited" | "not_found" | "forbidden" | "internal_error" | "email_not_confirmed" | "sip_trunk_refused" | "transcript_pending" | "transcript_failed" | "transcript_not_requested" | "recording_audio_missing" | "transcription_daily_limit_reached" | "transcript_request_limited" | "transcription_unavailable" | "voicemail_not_found" | "voicemail_transcript_not_found" | "voicemail_source_unavailable" | "media_rejected" | "media_timeout" | "media_unreachable" | "media_store_unavailable" | "idempotency_key_required" | "idempotency_key_invalid" | "idempotency_key_reused" | "idempotency_key_in_use" | "messaging_removal_refused" | "messaging_removal_too_soon" | "messaging_provider_unreachable" | "messaging_provider_access_failed" | "messaging_removal_running" | "messaging_removal_still_open" | "messaging_removal_not_recorded" | "number_already_yours" | "number_not_available" | "caller_id_exists" | "caller_id_limit_reached" | "caller_id_already_verified" | "code_not_deliverable" | "verification_unavailable" | "verification_code_closed" | "verification_code_wrong" | "caller_id_in_use" | "teams_not_available" | "teams_connection_exists" | "teams_connection_not_waiting" | "teams_connection_not_ready" | "teams_pbx_user_exists" | "teams_connection_in_use" | "teams_removal_not_queued" | "caller_id_has_e911_address" | "byot_trunk_limit_reached" | "byot_addresses_exhausted" | "byot_trunk_in_route" | "byot_trunk_in_emergency_route" | "byot_trunk_staff_managed" | "outbound_route_exists" | "outbound_routes_replace_too_large" | "byot_trunk_passwords_unavailable" | "byot_trunk_writes_paused" | "teams_trunk_refused" | "teams_trunk_user_exists" | "teams_users_unavailable" | "teams_trunk_removal_not_queued" | "number_on_teams_trunk_user" | "pbx_number_not_active" | "pbx_number_missing" | "pbx_number_held_by_another_domain" | "pbx_number_has_two_rules" | "pbx_number_by_time_of_day" | "destination_target_unknown" | "destination_number_not_valid" | "phone_system_unavailable" | "destination_not_confirmed" | "number_is_trunk_caller_id" | "contact_exists" | "customer_has_no_phone_system";
         ErrorDocument: {
             errors: components["schemas"]["Error"][];
         };
@@ -10975,7 +11076,7 @@ export interface components {
         };
         /**
          * @description A subscriber on a customer's phone system — a person or a machine; `kind` says which. Every
-         *     field is read-only: this API does not write the phone system, and the write surface answers
+         *     field is read-only: this API does not write a subscriber, and the write surface answers
          *     with a change INTENT rather than an update.
          */
         PbxSubscriberAttributes: {
@@ -11046,6 +11147,113 @@ export interface components {
             data: components["schemas"]["PbxSubscriberResource"][];
             links?: components["schemas"]["CollectionLinks"];
             meta?: components["schemas"]["DocumentMeta"];
+        };
+        /**
+         * @description One person or company on a customer's shared contact list. A number is E.164 with its `+`. A
+         *     contact that was typed into the phone system by hand can hold something that is no phone
+         *     number; it is then served as it is.
+         */
+        PbxContactAttributes: {
+            firstName?: string | null;
+            lastName?: string | null;
+            email?: string | null;
+            /** @example +15105550119 */
+            workNumber?: string | null;
+            /** @example +15105550142 */
+            mobileNumber?: string | null;
+            /** @example +15105550143 */
+            homeNumber?: string | null;
+            /** @example +15105550144 */
+            faxNumber?: string | null;
+            /**
+             * Format: date-time
+             * @description When the contact was added or last changed. Read-only. The phone system keeps more than
+             *     one copy, so two reads of one contact can differ by a second.
+             */
+            updatedAt?: string | null;
+        };
+        /**
+         * @description The fields a client sets. `null`, an empty text and a field that is not sent are all "not
+         *     set" on a create; on a change, a field that is not sent stays as it is.
+         */
+        PbxContactWriteAttributes: {
+            /**
+             * @description One line of text. `<`, `>`, `"`, `=` and `\` are refused, and so is an HTML character
+             *     reference such as `&quot;` or `&#34`. An apostrophe and an `&` are taken: `O'Brien`,
+             *     `Smith & Sons`. A contact has a first name or a last name.
+             */
+            firstName?: string | null;
+            /** @description One line of text, with the same characters as `firstName`. */
+            lastName?: string | null;
+            /**
+             * @description An email address, in ASCII. `<`, `>`, `"`, `=`, a backtick and `{` are refused, and so is an
+             *     HTML character reference such as `&#39`.
+             */
+            email?: string | null;
+            /**
+             * @description E.164.
+             * @example +15105550119
+             */
+            workNumber?: string | null;
+            /**
+             * @description E.164.
+             * @example +15105550142
+             */
+            mobileNumber?: string | null;
+            /**
+             * @description E.164.
+             * @example +15105550143
+             */
+            homeNumber?: string | null;
+            /**
+             * @description E.164.
+             * @example +15105550144
+             */
+            faxNumber?: string | null;
+        };
+        PbxContactRelationships: {
+            customer?: components["schemas"]["RelationshipToOne"];
+        };
+        PbxContactResource: {
+            /** @enum {string} */
+            type: "contacts";
+            /**
+             * @description Stable for the life of the contact, and the same in every region. Treat it as opaque text:
+             *     it looks like a UUID, and a contact that did not come from this API can have another form.
+             */
+            id: string;
+            attributes?: components["schemas"]["PbxContactAttributes"];
+            relationships?: components["schemas"]["PbxContactRelationships"];
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["ResourceMeta"];
+        };
+        PbxContactDocumentResponse: {
+            data: components["schemas"]["PbxContactResource"];
+            links?: components["schemas"]["ResourceLinks"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        PbxContactCollectionDocument: {
+            data: components["schemas"]["PbxContactResource"][];
+            links?: components["schemas"]["CollectionLinks"];
+            meta?: components["schemas"]["DocumentMeta"];
+        };
+        PbxContactCreateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "contacts";
+                attributes: components["schemas"]["PbxContactWriteAttributes"];
+                relationships: {
+                    customer: components["schemas"]["RelationshipToOne"];
+                };
+            };
+        };
+        PbxContactUpdateRequest: {
+            data: {
+                /** @enum {string} */
+                type: "contacts";
+                id: string;
+                attributes: components["schemas"]["PbxContactWriteAttributes"];
+            };
         };
         /**
          * @description One REGISTRATION, not one handset: the row exists because something sent a SIP REGISTER, and
@@ -11866,6 +12074,82 @@ export interface components {
                 "application/vnd.api+json": components["schemas"]["ErrorDocument"];
             };
         };
+        /** @description The credential reaches no customer with a phone system, so there is no list to change. */
+        NoPhoneSystemReached: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The phone system did not answer, and no part of the request reached it
+         *     (`code: phone_system_unavailable`). Nothing changed. Send the same request again after
+         *     `Retry-After` seconds.
+         */
+        ContactNotChanged: {
+            headers: {
+                /** @description Seconds to wait before you send the request again. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "503",
+                 *           "code": "phone_system_unavailable",
+                 *           "title": "Nothing changed",
+                 *           "detail": "The phone system did not answer, so nothing changed. Send the same request again."
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The phone system got the request and did not confirm it (`code: destination_not_confirmed`), so
+         *     it is not known whether the change was applied. A change, a delete and a create with an
+         *     `Idempotency-Key` can be sent again at once: a delete then answers **404** when the contact is
+         *     gone. After a create with no key, read the customer's contacts in a minute before you send it
+         *     again.
+         */
+        ContactNotConfirmed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "errors": [
+                 *         {
+                 *           "status": "504",
+                 *           "code": "destination_not_confirmed",
+                 *           "title": "Change not confirmed",
+                 *           "detail": "The phone system did not confirm the change, so we do not know whether it was applied. Send the same request again."
+                 *         }
+                 *       ]
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
+        /**
+         * @description The phone system refused the request for a reason that is not yours (`code: internal_error`).
+         *     Nothing changed, and we get a report of it. Do not repeat the request automatically: it is
+         *     refused again until we repair the fault.
+         */
+        ContactWriteRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+            };
+        };
         /**
          * @description `pbxHost` is not one host name: it has a character other than a letter, a digit, `.` or `-`, is
          *     longer than 253 characters, or was sent more than once. `source.parameter` is `pbxHost`.
@@ -12192,6 +12476,8 @@ export interface components {
         AppPageRole: components["schemas"]["AppPageRole"];
         /** @description The PBX subscriber's id. */
         PbxSubscriberId: string;
+        /** @description The shared contact's id. */
+        PbxContactId: string;
         /** @description The device registration's id. */
         PbxDeviceId: string;
         /**
@@ -23593,6 +23879,382 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listPbxContacts: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Rows per page. The default is 25 and the ceiling is 100. A size past the ceiling, or one
+                 *     that is not a positive whole number, is refused with a 400 whose error carries
+                 *     `meta: {page: {maxSize: 100}}` — never clamped, because a clamped page looks like a short
+                 *     one and a caller cannot tell the two apart.
+                 */
+                "page[size]"?: components["parameters"]["PageSize"];
+                /**
+                 * @description Return the page that FOLLOWS this cursor — an opaque cursor from `meta.page.nextCursor`, a
+                 *     resource's `meta.page.cursor`, or a pagination link; never build or edit one. A cursor
+                 *     replayed under a different `filter` or `sort` is refused with a 400. Cannot be combined with
+                 *     `page[before]`.
+                 */
+                "page[after]"?: components["parameters"]["PageAfter"];
+                /**
+                 * @description Return the page that PRECEDES this cursor — this is how you poll for rows that arrived since
+                 *     your last read. An opaque cursor from `meta.page.nextCursor`, a resource's
+                 *     `meta.page.cursor`, or a pagination link; never build or edit one. A cursor replayed under a
+                 *     different `filter` or `sort` is refused with a 400. Cannot be combined with `page[after]`.
+                 */
+                "page[before]"?: components["parameters"]["PageBefore"];
+                /**
+                 * @description `lastName` and `firstName`, one or both, each reversible with a leading `-`. The default is
+                 *     `lastName,firstName`. A contact with no last name comes first, and capital letters come
+                 *     before small ones. Any other field is refused with a **400**.
+                 * @example lastName,firstName
+                 */
+                sort?: string;
+                /** @description The contacts of this customer (its `id` in `/v1/customers`). The id is matched in any case. */
+                "filter[customer]"?: string;
+                /**
+                 * @description A part of the name or of the email address, in any case. First and last name are matched
+                 *     as one text with a blank between them, so `ada love` finds Ada Lovelace.
+                 * @example ada love
+                 */
+                "filter[search]"?: string;
+                /**
+                 * @description The contacts with this number as their work, mobile, home or fax number. Send E.164, with
+                 *     the `+` written `%2B`. The whole number is matched. It is also found when somebody typed it
+                 *     into the phone system with punctuation or with no `+`, and a `+1` number with no `1`. A
+                 *     number of another country is found only when the phone system has it with its country
+                 *     code. A value with fewer than 7 or more than 15 digits is refused with a **400**.
+                 * @example +15105550119
+                 */
+                "filter[number]"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of shared contacts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "type": "contacts",
+                     *           "id": "9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b",
+                     *           "attributes": {
+                     *             "firstName": "Ada",
+                     *             "lastName": "Lovelace",
+                     *             "email": "ada@example.com",
+                     *             "workNumber": "+15105550119",
+                     *             "mobileNumber": null,
+                     *             "homeNumber": null,
+                     *             "faxNumber": null,
+                     *             "updatedAt": "2027-01-02T08:00:05Z"
+                     *           },
+                     *           "relationships": {
+                     *             "customer": {
+                     *               "data": {
+                     *                 "type": "customers",
+                     *                 "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *               }
+                     *             }
+                     *           },
+                     *           "links": {
+                     *             "self": "https://api.example.com/v1/pbx/contacts/9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b"
+                     *           }
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": {
+                     *           "size": 25,
+                     *           "nextCursor": null
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["PbxContactCollectionDocument"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    createPbxContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Your own key for this contact: 1 to 255 printable ASCII characters, such as a UUID or the
+                 *     contact's id in your own system. The same key and values return the contact that was added
+                 *     first; different values on a used key are refused.
+                 * @example clinic-7-contact-8812
+                 */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "contacts",
+                 *         "attributes": {
+                 *           "firstName": "Ada",
+                 *           "lastName": "Lovelace",
+                 *           "email": "ada@example.com",
+                 *           "workNumber": "+15105550119"
+                 *         },
+                 *         "relationships": {
+                 *           "customer": {
+                 *             "data": {
+                 *               "type": "customers",
+                 *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                 *             }
+                 *           }
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PbxContactCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The contact, as the phone system holds it. */
+            201: {
+                headers: {
+                    /**
+                     * @description Present, with the value `true`, only when an earlier request with the same
+                     *     `Idempotency-Key` had added the contact. Absent on a new contact.
+                     */
+                    "Idempotent-Replay"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": {
+                     *         "type": "contacts",
+                     *         "id": "9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b",
+                     *         "attributes": {
+                     *           "firstName": "Ada",
+                     *           "lastName": "Lovelace",
+                     *           "email": "ada@example.com",
+                     *           "workNumber": "+15105550119",
+                     *           "mobileNumber": null,
+                     *           "homeNumber": null,
+                     *           "faxNumber": null,
+                     *           "updatedAt": "2027-01-02T08:00:05Z"
+                     *         },
+                     *         "relationships": {
+                     *           "customer": {
+                     *             "data": {
+                     *               "type": "customers",
+                     *               "id": "0198c4a1-2b3c-7d4e-8f50-1a2b3c4d5e6f"
+                     *             }
+                     *           }
+                     *         },
+                     *         "links": {
+                     *           "self": "https://api.example.com/v1/pbx/contacts/9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["PbxContactDocumentResponse"];
+                };
+            };
+            /**
+             * @description The `Idempotency-Key` is not 1 to 255 printable ASCII characters
+             *     (`code: idempotency_key_invalid`); `source.header` names it. Or the credential reaches no
+             *     customer with a phone system. Nothing was added.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The `customer` relationship names a customer that is not yours. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description The customer already has this contact (`code: contact_exists`), or the customer has no
+             *     phone system (`code: customer_has_no_phone_system`). Nothing was added. Or the first
+             *     request with this `Idempotency-Key` still runs after a 15-second wait
+             *     (`code: idempotency_key_in_use`): retry after `Retry-After` seconds with the same key.
+             */
+            409: {
+                headers: {
+                    /** @description Sent with `idempotency_key_in_use` only. Seconds to wait before the retry. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "errors": [
+                     *         {
+                     *           "status": "409",
+                     *           "code": "contact_exists",
+                     *           "title": "Contact exists",
+                     *           "detail": "This customer already has a contact with the same names, numbers and email address."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            /**
+             * @description A value is refused, and `source.pointer` names it. Or the contact that was added with this
+             *     `Idempotency-Key` does not have these values (`code: idempotency_key_reused`). Nothing was
+             *     added.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ContactWriteRefused"];
+            503: components["responses"]["ContactNotChanged"];
+            504: components["responses"]["ContactNotConfirmed"];
+        };
+    };
+    getPbxContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The shared contact's id. */
+                contact: components["parameters"]["PbxContactId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared contact. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PbxContactDocumentResponse"];
+                };
+            };
+            400: components["responses"]["BadQuery"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deletePbxContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The shared contact's id. */
+                contact: components["parameters"]["PbxContactId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["NoPhoneSystemReached"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ContactWriteRefused"];
+            503: components["responses"]["ContactNotChanged"];
+            504: components["responses"]["ContactNotConfirmed"];
+        };
+    };
+    updatePbxContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The shared contact's id. */
+                contact: components["parameters"]["PbxContactId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "data": {
+                 *         "type": "contacts",
+                 *         "id": "9f2c1b7a-e04d-4f5f-8c3b-2a1d0e9f8a7b",
+                 *         "attributes": {
+                 *           "mobileNumber": "+15105550142"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/vnd.api+json": components["schemas"]["PbxContactUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The contact, as the phone system holds it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["PbxContactDocumentResponse"];
+                };
+            };
+            400: components["responses"]["NoPhoneSystemReached"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The `id` in the document is not the id in the path. Nothing changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.api+json": components["schemas"]["ErrorDocument"];
+                };
+            };
+            422: components["responses"]["UnprocessableDocument"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["ContactWriteRefused"];
+            503: components["responses"]["ContactNotChanged"];
+            504: components["responses"]["ContactNotConfirmed"];
         };
     };
     listCallRecords: {

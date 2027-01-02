@@ -243,6 +243,14 @@ const CALLS: Array<[string, Call, string]> = [
     "a pbx subscriber id is required",
   ],
   ["pbx.devices.get", (r, id) => r.pbx.devices.get(id), "a pbx device id is required"],
+  ["pbx.contacts.get", (r, id) => r.pbx.contacts.get(id), "a contact id is required"],
+  ["pbx.contacts.update", (r, id) => r.pbx.contacts.update(id, { email: null }), "a contact id is required"],
+  ["pbx.contacts.delete", (r, id) => r.pbx.contacts.delete(id), "a contact id is required"],
+  [
+    "pbx.contacts.create (customer)",
+    (r, id) => r.pbx.contacts.create({ customer: id, lastName: "Lovelace" }),
+    "a customer id is required",
+  ],
   ["pbx.voicemails.list", (r, id) => r.pbx.voicemails.list(id), "a pbx subscriber id is required"],
   [
     "pbx.voicemails.get (subscriber)",

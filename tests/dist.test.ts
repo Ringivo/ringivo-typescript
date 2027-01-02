@@ -59,7 +59,7 @@ interface Surface {
     webhookEndpoints: object;
     webhookDeliveries: object;
     webhookTestDeliveries: object;
-    pbx: { callRecords: object; subscribers: object; devices: object; voicemails: object };
+    pbx: { callRecords: object; subscribers: object; devices: object; voicemails: object; contacts: object };
     customers: object;
     regions: object;
     phoneNumbers: object;
@@ -267,14 +267,19 @@ describe.each(["esm", "cjs"] as const)("the built %s entrypoint", (kind) => {
       scopes: ["pbx-users:read"],
     });
 
-    // Four collections hung off one namespace, and the surface's two writes:
-    // `call()` on the subscribers one, `requestTranscript()` on the call log.
+    // Five collections hung off one namespace. Two of them have an action:
+    // `call()` on the subscribers, `requestTranscript()` on the call log.
     expect(
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx))
         .filter((name) => name !== "constructor")
         .sort(),
     ).toEqual([]);
-    expect(Object.keys(client.pbx).sort()).toEqual(["callRecords", "devices", "subscribers", "voicemails"]);
+    expect(Object.keys(client.pbx).sort()).toEqual(["callRecords", "contacts", "devices", "subscribers", "voicemails"]);
+    expect(
+      Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx.contacts))
+        .filter((name) => name !== "constructor")
+        .sort(),
+    ).toEqual(["create", "delete", "get", "list", "update"]);
     expect(
       Object.getOwnPropertyNames(Object.getPrototypeOf(client.pbx.callRecords))
         .filter((name) => name !== "constructor")

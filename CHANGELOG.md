@@ -1,5 +1,23 @@
 # Release notes
 
+## Unreleased — Added
+
+- **The shared contacts of a customer: `client.pbx.contacts`.** `list()`, `get()`,
+  `create()`, `update()` and `delete()` work on the names that the phone apps of
+  a customer's users show for a number. `list({ number })` finds who a
+  number belongs to, and `search` matches a part of the name or email address.
+  A write resolves to the contact as the phone system holds it. `create()`
+  sends an `Idempotency-Key`, yours or a fresh UUID, and the same one on every
+  resend, so a lost answer adds no second contact. Need `pbx-contacts:read` or
+  `pbx-contacts:write`, on any credential. New types `PbxContact`,
+  `PbxContactPage`, `PbxContactFields`, `CreatePbxContactOptions`,
+  `UpdatePbxContactOptions` and `ListPbxContactsOptions`. Migration: none.
+- **A 500 with the code `internal_error` is not resent,** and `isRetryable()` is
+  `false` for it: the API says that the same request is refused again until the
+  fault is repaired. Every other 5xx is resent as before. Migration: none.
+- **Vendored API description.** The spec and the generated types are at the
+  current API description.
+
 ## 0.31.0 (2026-12-30) — Added
 
 - **After a voicemail webhook, ask the server that has the change first:

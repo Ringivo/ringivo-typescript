@@ -206,11 +206,12 @@ export interface RingivoOptions {
    * Only what is safe to send twice is retried: reads, deletes, the PATCH
    * updates, the PUTs of a whole state, the writes that carry an
    * `Idempotency-Key` (a fax send, click-to-dial, a caller ID code, a BYOT
-   * trunk or outbound route create, a Teams consent link), and a POST the API declares safe to
-   * repeat (an app page set, a caller ID verify, a route check). A create
-   * without a key is sent once, because a lost answer may hide a row that
-   * was made. Only transient answers are retried: no
-   * answer, a timeout, 408, 429, any 5xx, and the 409 `idempotency_key_in_use`.
+   * trunk, outbound route or shared contact create, a Teams consent link), and
+   * a POST the API declares safe to repeat (an app page set, a caller ID
+   * verify, a route check). A create without a key is sent once, because a
+   * lost answer may hide a row that was made. Only transient answers are retried: no
+   * answer, a timeout, 408, 429, any 5xx but a 500 `internal_error`, and the
+   * 409 `idempotency_key_in_use`.
    * The wait is the server's `Retry-After` when it gives one of up to 60
    * seconds, and otherwise a backoff from 0.5 s to 8 s with jitter. A longer
    * `Retry-After` is not waited out: the error carries it as `retryAfter`.
