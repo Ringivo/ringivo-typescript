@@ -1513,8 +1513,10 @@ await client.pbx.contacts.delete(contact.id);
 ```
 
 A contact has a first name or a last name, and up to four numbers in E.164:
-`workNumber`, `mobileNumber`, `homeNumber` and `faxNumber`. `update()` changes
-only the fields you name, and `null` clears one. A contact that one user keeps
+`workNumber`, `mobileNumber`, `homeNumber` and `faxNumber`. A name takes no
+`<`, `>`, `"`, `=` or `\`, and no HTML character reference such as `&quot;`;
+`O'Brien` and `Smith & Sons` are fine. `update()` changes only the fields you
+name, and `null` clears one. A contact that one user keeps
 for itself is not on this list.
 
 **A write answers with the contact as the phone system holds it**, so there is
@@ -1530,7 +1532,8 @@ a `ConflictError` with `code` `contact_exists`.
 
 A 503 with `code` `phone_system_unavailable` changed nothing. After a 504
 `destination_not_confirmed` nobody knows yet whether the change was applied: send
-the same call again, a `create()` with the same key.
+the same call again, a `create()` with the same key. A 500 `internal_error` is
+refused again until the API is repaired, so it is not resent.
 
 Reading needs `pbx-contacts:read`, and a change needs `pbx-contacts:write`. A
 credential for one customer can hold either.
@@ -1988,7 +1991,7 @@ what is safe to send twice, and only an answer that may be different next time:
   `outboundRoutes.check()`, which changes nothing). A create with no key is
   sent **once**: if its answer is lost, a second POST could make a second row.
 - **When:** no answer (a refused or reset connection, a timeout), 408, 429,
-  any 5xx, and the 409 `idempotency_key_in_use`.
+  any 5xx but a 500 `internal_error`, and the 409 `idempotency_key_in_use`.
 - **How long:** the server's `Retry-After` when it sends one of up to 60
   seconds; otherwise 0.5 s, then 1 s, doubling to at most 8 s, less up to 25 %
   random jitter. A longer `Retry-After` (a daily cap) is not waited out: the
@@ -2029,9 +2032,10 @@ const client = new Ringivo({ ...credentials, fetch: myFetch, defaultHeaders: { "
 The client's retries are short, inside one call. For anything longer, use
 your own queue, and `isRetryable(error)` as the API's retry contract —
 `true` for no answer (`ApiConnectionError`, `ApiTimeoutError`), for 408, 429
-and every 5xx, and for a 409 whose `code` is `idempotency_key_in_use`. `false`
-for every other refusal (400, 401, 403, 404, every other 409, 422): the same
-request gets the same answer until something changes first. `false` for
+and every 5xx but a 500 whose `code` is `internal_error`, and for a 409 whose
+`code` is `idempotency_key_in_use`. `false` for every other refusal (400, 401,
+403, 404, every other 409, 422): the same request gets the same answer until
+something changes first. `false` for
 `RequestAbortedError`, and for anything this package did not throw for the
 API. A 401, 403 or 404 can be an account setting that is fixed later, such as
 a missing scope; a queue may retry those slowly, after the change.

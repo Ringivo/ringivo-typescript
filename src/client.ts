@@ -210,7 +210,8 @@ export interface RingivoOptions {
    * a POST the API declares safe to repeat (an app page set, a caller ID
    * verify, a route check). A create without a key is sent once, because a
    * lost answer may hide a row that was made. Only transient answers are retried: no
-   * answer, a timeout, 408, 429, any 5xx, and the 409 `idempotency_key_in_use`.
+   * answer, a timeout, 408, 429, any 5xx but a 500 `internal_error`, and the
+   * 409 `idempotency_key_in_use`.
    * The wait is the server's `Retry-After` when it gives one of up to 60
    * seconds, and otherwise a backoff from 0.5 s to 8 s with jitter. A longer
    * `Retry-After` is not waited out: the error carries it as `retryAfter`.

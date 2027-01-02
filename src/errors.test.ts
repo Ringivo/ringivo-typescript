@@ -315,6 +315,12 @@ describe("isRetryable", () => {
     expect(isRetryable(apiError(status))).toBe(true);
   });
 
+  it("never retries a 500 internal_error, which is refused again until the API is repaired", async () => {
+    const error = await fold({ errors: [{ status: "500", code: "internal_error" }] }, 500);
+
+    expect(isRetryable(error)).toBe(false);
+  });
+
   it.each([400, 403, 404, 409, 410, 413, 415, 422])("never retries a %i unchanged", (status) => {
     expect(isRetryable(apiError(status))).toBe(false);
   });

@@ -125,6 +125,26 @@ describe("pbx.contacts", () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
+  it("sends a write once when the phone system refuses it for good", async () => {
+    const calls = new Calls();
+    server.use(
+      http.post(`${BASE_URL}/v1/pbx/contacts`, async ({ request }) => {
+        await calls.record(request);
+        return new HttpResponse(
+          JSON.stringify({ errors: [{ status: "500", code: "internal_error", title: "Internal error" }] }),
+          { status: 500, headers: { "Content-Type": JSONAPI } },
+        );
+      }),
+    );
+
+    await expect(client().pbx.contacts.create({ customer: CUSTOMER_ID, lastName: "Lovelace" })).rejects.toMatchObject({
+      statusCode: 500,
+      code: "internal_error",
+    });
+
+    expect(calls.count).toBe(1);
+  });
+
   it("sends the caller's own key as a header, and not in the document", async () => {
     const calls = new Calls();
     server.use(

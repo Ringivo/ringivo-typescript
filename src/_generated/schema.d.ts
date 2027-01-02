@@ -11177,11 +11177,18 @@ export interface components {
          *     set" on a create; on a change, a field that is not sent stays as it is.
          */
         PbxContactWriteAttributes: {
-            /** @description One line of text with no `<` or `>`. A contact has a first name or a last name. */
+            /**
+             * @description One line of text. `<`, `>`, `"`, `=` and `\` are refused, and so is an HTML character
+             *     reference such as `&quot;` or `&#34`. An apostrophe and an `&` are taken: `O'Brien`,
+             *     `Smith & Sons`. A contact has a first name or a last name.
+             */
             firstName?: string | null;
-            /** @description One line of text with no `<` or `>`. */
+            /** @description One line of text, with the same characters as `firstName`. */
             lastName?: string | null;
-            /** @description An email address, in ASCII, with no quoted part. */
+            /**
+             * @description An email address, in ASCII. `<`, `>`, `"`, `=`, a backtick and `{` are refused, and so is an
+             *     HTML character reference such as `&#39`.
+             */
             email?: string | null;
             /**
              * @description E.164.

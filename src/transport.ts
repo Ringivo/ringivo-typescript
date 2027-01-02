@@ -60,6 +60,9 @@ const MAX_RETRY_DELAY_SECONDS = 8;
 /** The 409 code that means "the first request with this key still runs". */
 const KEY_IN_USE = "idempotency_key_in_use";
 
+/** The 500 code that means "refused again until the API is repaired". */
+const REFUSED_FOR_GOOD = "internal_error";
+
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
 
 export interface SendContext {
@@ -229,8 +232,11 @@ function describe(error: unknown): string {
 
 async function isTransient(response: Response): Promise<boolean> {
   const status = response.status;
-  if (status === 408 || status === 429 || status >= 500) {
+  if (status === 408 || status === 429 || status > 500) {
     return true;
+  }
+  if (status === 500) {
+    return (await firstCode(response)) !== REFUSED_FOR_GOOD;
   }
   if (status !== 409) {
     return false;
@@ -238,14 +244,18 @@ async function isTransient(response: Response): Promise<boolean> {
   // Only the key-in-use 409 is resent here; every other 409 is a state that
   // answers the same however often it is asked — except the app page's
   // `Change in progress`, which has no code and is left to the caller (the
-  // README's "Retrying from a queue" says how to match it). A clone, so the
-  // body is still there for the error the caller may yet get.
+  // README's "Retrying from a queue" says how to match it).
+  return (await firstCode(response)) === KEY_IN_USE;
+}
+
+/** The code of the answer's first error. Read from a clone, so the body is still there for the error the caller may yet get. */
+async function firstCode(response: Response): Promise<unknown> {
   try {
     const document: unknown = JSON.parse(await response.clone().text());
     const errors = (document as { errors?: unknown }).errors;
-    return Array.isArray(errors) && (errors[0] as { code?: unknown } | undefined)?.code === KEY_IN_USE;
+    return Array.isArray(errors) ? (errors[0] as { code?: unknown } | undefined)?.code : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

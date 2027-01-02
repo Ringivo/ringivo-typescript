@@ -12,6 +12,9 @@
   `pbx-contacts:write`, on any credential. New types `PbxContact`,
   `PbxContactPage`, `PbxContactFields`, `CreatePbxContactOptions`,
   `UpdatePbxContactOptions` and `ListPbxContactsOptions`. Migration: none.
+- **A 500 with the code `internal_error` is not resent,** and `isRetryable()` is
+  `false` for it: the API says that the same request is refused again until the
+  fault is repaired. Every other 5xx is resent as before. Migration: none.
 - **Vendored API description.** The spec and the generated types are at the
   current API description.
 

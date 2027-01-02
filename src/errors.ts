@@ -478,10 +478,18 @@ const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([408, 429]);
 const KEY_IN_USE = "idempotency_key_in_use";
 
 /**
+ * The one 5xx the API says NOT to repeat by itself: a fault on its side that
+ * refuses the same request until it is repaired.
+ */
+const REFUSED_FOR_GOOD = "internal_error";
+
+/**
  * Whether the API's contract says to try this call again, unchanged.
  *
  * `true` for NO ANSWER, for an `ApiError` whose status is 408, 429 or any
- * 5xx, and for a 409 whose code is `idempotency_key_in_use`. That 409 says the
+ * 5xx (but not for a 500 whose code is `internal_error`, which is refused
+ * again until the API is repaired), and for a 409 whose code is
+ * `idempotency_key_in_use`. That 409 says the
  * first request with this `Idempotency-Key` still runs: send the same request
  * WITH THE SAME KEY after `retryAfter` to get its answer. A new key could do
  * the act a second time. `false` for every other `ApiError` (400, 401, 403,
@@ -525,6 +533,9 @@ export function isRetryable(error: unknown): boolean {
   if (error instanceof ApiError) {
     if (error.statusCode === 409) {
       return error.code === KEY_IN_USE;
+    }
+    if (error.code === REFUSED_FOR_GOOD) {
+      return false;
     }
     return RETRYABLE_STATUSES.has(error.statusCode) || error.statusCode >= 500;
   }

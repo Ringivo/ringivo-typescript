@@ -22313,9 +22313,23 @@ components:
         The fields a client sets. `null`, an empty text and a field that is not sent are all "not
         set" on a create; on a change, a field that is not sent stays as it is.
       properties:
-        firstName: { type: [string, 'null'], maxLength: 64, description: 'One line of text with no `<` or `>`. A contact has a first name or a last name.' }
-        lastName: { type: [string, 'null'], maxLength: 64, description: 'One line of text with no `<` or `>`.' }
-        email: { type: [string, 'null'], maxLength: 128, description: 'An email address, in ASCII, with no quoted part.' }
+        firstName:
+          type: [string, 'null']
+          maxLength: 64
+          description: |
+            One line of text. `<`, `>`, `"`, `=` and `\` are refused, and so is an HTML character
+            reference such as `&quot;` or `&#34`. An apostrophe and an `&` are taken: `O'Brien`,
+            `Smith & Sons`. A contact has a first name or a last name.
+        lastName:
+          type: [string, 'null']
+          maxLength: 64
+          description: One line of text, with the same characters as `firstName`.
+        email:
+          type: [string, 'null']
+          maxLength: 128
+          description: |
+            An email address, in ASCII. `<`, `>`, `"`, `=`, a backtick and `{` are refused, and so is an
+            HTML character reference such as `&#39`.
         workNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550119' }
         mobileNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550142' }
         homeNumber: { type: [string, 'null'], description: 'E.164.', example: '+15105550143' }

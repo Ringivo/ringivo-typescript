@@ -21,7 +21,7 @@
  * once.
  *
  * -- WHAT IS RESENT --------------------------------------------------------
- * Every call is resent after a lost answer, a 429 or a 5xx. A `create()` sends an
+ * Every call is resent after a lost answer, a 429, a 503 or a 504. A `create()` sends an
  * `Idempotency-Key`, one per call, so its resend gets the contact that the
  * first one added and adds no second one. To repeat a whole `create()` of your
  * own, for example from a queued job, pass your own `idempotencyKey` and keep
@@ -29,7 +29,9 @@
  *
  * A 503 `phone_system_unavailable` changed nothing. After a 504
  * `destination_not_confirmed` nobody knows yet whether the change was applied:
- * send the same call again, a `create()` with the same key.
+ * send the same call again, a `create()` with the same key. A 500
+ * `internal_error` is not resent: the phone system refuses the same call until
+ * the API is repaired.
  *
  * A `delete()` whose answer was lost did delete the contact, and its
  * resend answers 404: read a `NotFoundError` after a resend as "already
@@ -89,14 +91,20 @@ export interface ListPbxContactsOptions {
  * The fields of a contact that you set. `null` and `""` both mean "not set".
  *
  * A number is E.164 with its `+` (`+15105550119`). A contact has a first name
- * or a last name. A name and an email address take no `<` or `>`.
+ * or a last name.
  */
 export interface PbxContactFields {
-  /** Up to 64 characters, one line. */
+  /**
+   * Up to 64 characters, one line, with no `<`, `>`, `"`, `=` or `\` and no HTML
+   * character reference such as `&quot;`. `O'Brien` and `Smith & Sons` are fine.
+   */
   firstName?: string | null;
-  /** Up to 64 characters, one line. */
+  /** Like `firstName`. */
   lastName?: string | null;
-  /** An email address in ASCII, up to 128 characters. */
+  /**
+   * An email address in ASCII, up to 128 characters, with no `<`, `>`, `"`, `=`,
+   * backtick or `{` and no HTML character reference.
+   */
   email?: string | null;
   workNumber?: string | null;
   mobileNumber?: string | null;
